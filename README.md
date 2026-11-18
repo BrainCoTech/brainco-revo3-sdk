@@ -11,7 +11,7 @@ This repository provides example applications and integration code demonstrating
 - `python/gui/` - PySide GUI with Revo3 panels and mock mode
 
 For installation, integration guidance, and the Python and C/C++ API reference,
-see the [Revo 3 SDK documentation](https://app.brainco.cn/universal/bc-revo3-sdk/docs/site/).
+see the [Revo 3 SDK documentation](https://app.brainco.cn/docs/revo3/).
 For hardware registers and transport details, see the
 [Revo 3 communication protocol](https://www.brainco-hz.com/docs/revolimb-hand/revo3/protocol.html).
 

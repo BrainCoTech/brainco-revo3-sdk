@@ -10,7 +10,7 @@
 - `python/revo3/`：Python Revo3 示例
 - `python/gui/`：包含 Revo3 控制面板和 Mock 模式的 PySide GUI
 
-安装、集成指南以及 Python 和 C/C++ API 参考见 [Revo 3 SDK 文档](https://app.brainco.cn/universal/bc-revo3-sdk/docs/site/)。硬件寄存器和运输层详细信息见 [Revo 3 通信协议](https://www.brainco-hz.com/docs/revolimb-hand/revo3/protocol.html)。
+安装、集成指南以及 Python 和 C/C++ API 参考见 [Revo 3 SDK 文档](https://app.brainco.cn/docs/revo3/)。硬件寄存器和运输层详细信息见 [Revo 3 通信协议](https://www.brainco-hz.com/docs/revolimb-hand/revo3/protocol.html)。
 
 ## 动作演示
 
