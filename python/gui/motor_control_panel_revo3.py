@@ -1146,6 +1146,8 @@ class Revo3MotorControlPanel(QWidget):
         self._position_ranges = None
         self._position_read_token = None
         self._position_read_pending = False
+        self._position_limit_writes = 0
+        self._rejected_position = None
         self._slave_id = 1
         self.current_mode = MODE_POSITION
         self._active_servo_drags = set()
@@ -2421,6 +2423,7 @@ class Revo3MotorControlPanel(QWidget):
                 self.collision_strategy_combo.setItemText(i, tr(key))
 
             self._update_collision_status_label()
+        self._update_position_controls()
 
     # ========================================================================
     # Mode switching
@@ -2430,6 +2433,7 @@ class Revo3MotorControlPanel(QWidget):
         if index != MODE_POSITION:
             self._stop_all_servo_drags()
         if index != self.current_mode:
+            self._rejected_position = None
             for group in self.finger_groups.values():
                 for row in group.motor_sliders.values():
                     row.clear_pending_trajectory()
@@ -2552,6 +2556,9 @@ class Revo3MotorControlPanel(QWidget):
     def _run_direct_motion_async(self, coro_fn, *, requires_position_limits=True):
         if requires_position_limits and self._position_ranges is None:
             return
+        if requires_position_limits and self._rejected_position is not None:
+            self._rejected_position = None
+            self._update_position_controls()
         token = self._position_read_token
 
         async def run_for_current_connection():
@@ -3047,13 +3054,24 @@ class Revo3MotorControlPanel(QWidget):
         ready = self._position_ranges is not None
         angular_mode = self.current_mode in (MODE_POSITION, MODE_TRAJECTORY, MODE_MIT)
         waiting = bool(self.device) and not ready
-        self.position_limits_status.setText(tr(
-            "position_limits_loading" if self._position_read_pending else "position_limits_unavailable"
-        ))
-        self.position_limits_status.setVisible(waiting)
+        if self._position_limit_writes:
+            message = tr("position_limits_writing")
+        elif waiting:
+            message = tr("position_limits_loading" if self._position_read_pending else "position_limits_unavailable")
+        elif self._rejected_position is not None:
+            joint, target, minimum, maximum = self._rejected_position
+            message = tr("position_target_rejected").format(
+                joint=joint, target=target, minimum=minimum, maximum=maximum
+            )
+        else:
+            message = ""
+        self.position_limits_status.setText(message)
+        self.position_limits_status.setVisible(bool(message))
         self.retry_position_limits_btn.setText(tr("retry_position_limits"))
         self.retry_position_limits_btn.setVisible(waiting)
-        self.retry_position_limits_btn.setEnabled(waiting and not self._position_read_pending)
+        self.retry_position_limits_btn.setEnabled(
+            waiting and not self._position_read_pending and not self._position_limit_writes
+        )
         for button in (self.open_all_btn, self.close_all_btn, self.default_gesture_btn, self.run_all_btn,
                        self.btn_half, self.btn_third, self.btn_quarter, self.btn_fifth, self.btn_two_thirds,
                        self.btn_three_quarters, self.btn_four_fifths):
@@ -3107,7 +3125,7 @@ class Revo3MotorControlPanel(QWidget):
 
     def _read_position_limits(self):
         device, token = self.device, self._position_read_token
-        if not device or token is None or self._position_read_pending:
+        if not device or token is None or self._position_read_pending or self._position_limit_writes:
             return
         self._position_read_pending = True
         self._update_position_controls()
@@ -3122,7 +3140,24 @@ class Revo3MotorControlPanel(QWidget):
 
         run_async(fetch_config)
 
+    def on_position_limits_write_started(self, device, slave_id):
+        if device is not self.device or slave_id != self.slave_id:
+            return
+        self._position_limit_writes += 1
+        if self._position_limit_writes == 1:
+            for joint in self._active_servo_drags | self._servo_drag_starting:
+                self._cancel_servo_drag_locally(joint, cancel_sdk_stream=True)
+            self._reset_position_readback(object())
+
+    def on_position_limits_write_finished(self, device, slave_id):
+        if device is not self.device or slave_id != self.slave_id or not self._position_limit_writes:
+            return
+        self._position_limit_writes -= 1
+        if not self._position_limit_writes:
+            self._read_position_limits()
+
     def _reset_position_readback(self, token):
+        self._rejected_position = None
         self._position_read_token = token
         self._position_read_pending = False
         for group in self.finger_groups.values():
@@ -3137,6 +3172,7 @@ class Revo3MotorControlPanel(QWidget):
         self._device = device
         self._slave_id = slave_id
         self._device_info = device_info
+        self._position_limit_writes = 0
         self._reset_position_readback(object())
         self.diag_consecutive_failures = 0
         if device and shared_data:
@@ -3202,6 +3238,7 @@ class Revo3MotorControlPanel(QWidget):
         self._update_finger_collision_state()
         self.shared_data = None
         self._device = None
+        self._position_limit_writes = 0
         self._reset_position_readback(None)
         # Clear all info panels
         for panel in [self.info_panel, self.mit_info_panel]:
@@ -3242,6 +3279,8 @@ class Revo3MotorControlPanel(QWidget):
         lo, hi = self._position_ranges[joint]
         if lo <= target <= hi:
             return True
+        self._rejected_position = (joint, target, lo, hi)
+        self._update_position_controls()
         logger.warning("[Motor] Position target blocked: J%d target %s° outside [%s°, %s°]",
                        joint, target, lo, hi)
         return False

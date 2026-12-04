@@ -166,6 +166,12 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.motor_panel_revo3, "🎮 " + tr("motor_control"))
 
         self.config_panel_revo3 = Revo3MotorConfigPanel()
+        self.config_panel_revo3.position_limits_write_started.connect(
+            self.motor_panel_revo3.on_position_limits_write_started
+        )
+        self.config_panel_revo3.position_limits_write_finished.connect(
+            self.motor_panel_revo3.on_position_limits_write_finished
+        )
         self.tabs.addTab(self.config_panel_revo3, "⚙ " + tr("motor_config"))
 
         self.touch_panel = Revo3TouchPanel()

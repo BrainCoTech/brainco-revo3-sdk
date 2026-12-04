@@ -343,6 +343,9 @@ class ConfigFingerGroup(QGroupBox):
 
 class Revo3MotorConfigPanel(QWidget):
     """Separate panel to configure Revo3 motor protection & limits"""
+    position_limits_write_started = Signal(object, int)
+    position_limits_write_finished = Signal(object, int)
+
     def __init__(self):
         super().__init__()
         self.device = None
@@ -632,8 +635,18 @@ class Revo3MotorConfigPanel(QWidget):
         if mode == MODE_JOINT_PROTECT:
             run_async(lambda: self.device.set_joint_protect_current(self.slave_id, motor_id, val))
         elif mode == MODE_POS_LIMITS:
-            run_async(lambda: self.device.set_joint_position_limits(
-                self.slave_id, motor_id, sister_val, val))
+            device, slave_id = self.device, self.slave_id
+            self.position_limits_write_started.emit(device, slave_id)
+
+            async def write_position_limits():
+                try:
+                    await device.set_joint_position_limits(slave_id, motor_id, sister_val, val)
+                except Exception:
+                    logger.exception("Failed to write position limits for J%d", motor_id)
+                finally:
+                    self.position_limits_write_finished.emit(device, slave_id)
+
+            run_async(write_position_limits)
         elif mode == MODE_SPEED_LIMITS:
             run_async(lambda: self.device.set_joint_speed_limits(
                 self.slave_id, motor_id, int(sister_val), int(val)))
