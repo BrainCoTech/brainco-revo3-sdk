@@ -226,61 +226,43 @@ MODE_DAMPING = 3
 MODE_MIT = 4
 MODE_TRAJECTORY = 5
 
-# Initial UI position ranges, aligned with the SDK defaults.
-# These values do not write device configuration.
-# Specification thumb MCP/PIP/DIP map to logical J16/J17/J18 respectively.
-MOTOR_POSITION_RANGES = {
-    # Pinky: [0]=Abd, [1]=MCP, [2]=PIP, [3]=DIP
-    0:  (-30.0, 10.0),   # Pinky Abduction
-    1:  (-5.0, 90.0),     # Pinky MCP
-    2:  (-10.0, 90.0),     # Pinky PIP
-    3:  (-20.0, 90.0),     # Pinky DIP
-    # Ring: [4]=Abd, [5]=MCP, [6]=PIP, [7]=DIP
-    4:  (-25.0, 20.0),   # Ring Abduction
-    5:  (-5.0, 90.0),     # Ring MCP
-    6:  (-10.0, 90.0),     # Ring PIP
-    7:  (-20.0, 90.0),     # Ring DIP
-    # Middle: [8]=Abd, [9]=MCP, [10]=PIP, [11]=DIP
-    8:  (-20.0, 25.0),   # Middle Abduction
-    9:  (-5.0, 90.0),     # Middle MCP
-    10: (-10.0, 90.0),     # Middle PIP
-    11: (-20.0, 90.0),     # Middle DIP
-    # Index: [12]=Abd, [13]=MCP, [14]=PIP, [15]=DIP
-    12: (-10.0, 30.0),   # Index Abduction
-    13: (-5.0, 90.0),     # Index MCP
-    14: (-10.0, 90.0),     # Index PIP
-    15: (-20.0, 90.0),     # Index DIP
-    # Thumb: [16]=CMC-Flex, [17]=MCP, [18]=IP, [19]=CMC-Abd(diff), [20]=CMC-Rot
-    16: (0.0, 75.0),     # Thumb base flexion
-    17: (-10.0, 90.0),   # Thumb MCP (specification PIP)
-    18: (-20.0, 90.0),   # Thumb IP (specification DIP)
-    19: (0.0, 110.0),    # Thumb CMC Abduction (differential)
-    20: (0.0, 105.0),     # Thumb CMC Rotation
-}
+# Published product ranges in logical J0–J20 order. Used for display only.
+PRODUCT_JOINT_RANGES_DEG = (
+    (-30, 10), (-5, 90), (-8, 91), (-18, 91),  # Pinky
+    (-25, 20), (-5, 90), (-8, 91), (-18, 91),  # Ring
+    (-20, 25), (-5, 90), (-8, 91), (-18, 91),  # Middle
+    (-10, 30), (-5, 90), (-8, 91), (-18, 91),  # Index
+    (-4, 76), (-15, 89), (-9, 100), (0, 110), (0, 106),  # Thumb
+)
 
-# Joint labels for display (motor_id -> label)
+# Product manual joint labels in logical joint order.
 MOTOR_JOINT_LABELS = {
-    0: "Abd", 1: "MCP", 2: "PIP", 3: "DIP",       # Pinky
-    4: "Abd", 5: "MCP", 6: "PIP", 7: "DIP",       # Ring
-    8: "Abd", 9: "MCP", 10: "PIP", 11: "DIP",     # Middle
-    12: "Abd", 13: "MCP", 14: "PIP", 15: "DIP",   # Index
-    16: "Flex", 17: "MCP", 18: "IP",                # Thumb
-    19: "Abd", 20: "Rot",                          # Thumb CMC (diff)
+    0: "Abd", 1: "MCP Flex", 2: "PIP Flex", 3: "DIP Flex",      # Pinky
+    4: "Abd", 5: "MCP Flex", 6: "PIP Flex", 7: "DIP Flex",      # Ring
+    8: "Abd", 9: "MCP Flex", 10: "PIP Flex", 11: "DIP Flex",    # Middle
+    12: "Abd", 13: "MCP Flex", 14: "PIP Flex", 15: "DIP Flex",  # Index
+    16: "CMC Flex", 17: "MCP", 18: "IP", 19: "CMC Abd", 20: "CMC Rotation",  # Thumb
 }
 
-def get_motor_position_range(motor_id):
-    """Get position range for a specific motor based on product joint specs."""
-    return MOTOR_POSITION_RANGES.get(motor_id, (-90.0, 90.0))
+def create_joint_label(joint_id):
+    name = MOTOR_JOINT_LABELS.get(joint_id, "")
+    label = QLabel(f"J{joint_id} {name}".rstrip())
+    label.setStyleSheet("font-size: 11px; font-weight: bold;")
+    label.ensurePolished()
+    label.setFixedWidth(label.fontMetrics().horizontalAdvance("J20 CMC Rotation") + 4)
+    return label
 
-# Joint type classification: flexion joints participate in open/close,
-# abduction/rotation/wrist joints stay neutral.
-# "flexion" joints: MCP, PIP, DIP, IP, Flex
-# "neutral" joints: Abd, Rot, Wrist
-FLEXION_MOTOR_IDS = {
-    1, 2, 3,          # Pinky MCP, PIP, DIP
-    5, 6, 7,          # Ring MCP, PIP, DIP
-    9, 10, 11,        # Middle MCP, PIP, DIP
-    13, 14, 15,       # Index MCP, PIP, DIP
+def _set_product_joint_tooltip(label, motor_id):
+    if 0 <= motor_id < len(PRODUCT_JOINT_RANGES_DEG):
+        minimum, maximum = PRODUCT_JOINT_RANGES_DEG[motor_id]
+        label.setToolTip(tr("v3_product_joint_range").format(minimum=minimum, maximum=maximum))
+
+# Close presets target flexion joints; Abd, CMC Abd, and CMC Rotation stay neutral.
+FLEXION_JOINT_IDS = {
+    1, 2, 3,          # Pinky MCP Flex, PIP Flex, DIP Flex
+    5, 6, 7,          # Ring MCP Flex, PIP Flex, DIP Flex
+    9, 10, 11,        # Middle MCP Flex, PIP Flex, DIP Flex
+    13, 14, 15,       # Index MCP Flex, PIP Flex, DIP Flex
     16, 17, 18,       # Thumb CMC Flex, MCP, IP
 }
 
@@ -289,11 +271,10 @@ def get_motor_open_position(motor_id):
     return 0.0
 
 def get_motor_close_position(motor_id):
-    """Get 'close hand' target for a motor. Flexion → max range, others → 0° (neutral)."""
-    if motor_id in FLEXION_MOTOR_IDS:
-        _, max_pos = get_motor_position_range(motor_id)
-        return max_pos
-    return 0.0  # Abduction, rotation, wrist → neutral
+    """Get the fixed close preset for a logical joint."""
+    if motor_id == 16:
+        return 75.0
+    return 90.0 if motor_id in FLEXION_JOINT_IDS else 0.0
 
 # Value ranges per mode (user-facing, used as default; position mode overrides per motor)
 MODE_RANGES = {
@@ -304,7 +285,7 @@ MODE_RANGES = {
     MODE_DAMPING:   (0.0, 10.0, 0.1, ""),    # damping coefficient (Kd), 0~10.0
 }
 
-# MIT parameter ranges (position uses per-motor range via get_motor_position_range)
+# MIT parameter ranges (position uses the active per-joint range).
 MIT_POS_RANGE = (-30.0, 110.0, 1.0)  # envelope range for UI default
 MIT_VEL_RANGE = (0.0, 110.0, 1.0)
 MIT_CUR_RANGE = (0.0, 3.0, 0.1)
@@ -580,7 +561,8 @@ class Revo3MotorSlider(QWidget):
         self.motor_id = motor_id
         self.send_callback = send_callback
         self.run_callback = None
-        self._slider_scale = 10
+        self._slider_scale = 100
+        self.position_range = PRODUCT_JOINT_RANGES_DEG[motor_id]
         self.live_update = True
         self.current_mode = MODE_POSITION # 默认是位置模式
 
@@ -599,11 +581,8 @@ class Revo3MotorSlider(QWidget):
         layout.setSpacing(4)
         self.setLayout(layout)
 
-        joint = MOTOR_JOINT_LABELS.get(self.motor_id, "")
-        label_text = f"M{self.motor_id:02d} {joint}" if joint else f"M{self.motor_id:02d}"
-        self.id_label = QLabel(label_text)
-        self.id_label.setFixedWidth(60)
-        self.id_label.setStyleSheet("font-size: 11px; font-weight: bold;")
+        self.id_label = create_joint_label(self.motor_id)
+        _set_product_joint_tooltip(self.id_label, self.motor_id)
         layout.addWidget(self.id_label)
 
         self.diag_label = QLabel("")
@@ -612,7 +591,7 @@ class Revo3MotorSlider(QWidget):
         self.diag_label.setStyleSheet("font-size: 11px; border-radius: 3px;")
         layout.addWidget(self.diag_label)
 
-        min_pos, max_pos = get_motor_position_range(self.motor_id)
+        min_pos, max_pos = self.position_range
         self.slider = QSlider(Qt.Horizontal)
         self.slider.setRange(int(min_pos * self._slider_scale), int(max_pos * self._slider_scale))
         self.slider.setTracking(True)
@@ -625,7 +604,7 @@ class Revo3MotorSlider(QWidget):
 
         self.spin = QDoubleSpinBox()
         self.spin.setRange(min_pos, max_pos)
-        self.spin.setDecimals(1)
+        self.spin.setDecimals(2)
         self.spin.setSingleStep(1.0)
         self.spin.setFixedWidth(85)
         self.spin.valueChanged.connect(self._on_spin_changed)
@@ -649,16 +628,33 @@ class Revo3MotorSlider(QWidget):
     def set_mode_range(self, min_val, max_val, step, mode=None):
         if mode is not None:
             self.current_mode = mode
-        if mode == MODE_POSITION or mode == MODE_TRAJECTORY:
-            min_val, max_val = get_motor_position_range(self.motor_id)
+        self._set_input_range(min_val, max_val, step, 0.0)
+
+    def set_position_range(self, limits):
+        if limits == self.position_range:
+            return
+        self.position_range = limits
+        self.clear_pending_trajectory()
+        if self.current_mode in (MODE_POSITION, MODE_TRAJECTORY):
+            self._set_input_range(*limits, self.spin.singleStep(), self.spin.value())
+
+    def clear_pending_trajectory(self):
+        self._traj_throttle_timer.stop()
+        self._traj_pending_value = None
+
+    def _set_input_range(self, min_val, max_val, step, value):
+        is_position = self.current_mode in (MODE_POSITION, MODE_TRAJECTORY)
+        if is_position:
+            min_val, max_val = self.position_range
         self.slider.blockSignals(True)
         self.spin.blockSignals(True)
-        self._slider_scale = 1 if max_val > 1000 else 10
-        self.slider.setRange(int(min_val * self._slider_scale), int(max_val * self._slider_scale))
-        self.slider.setValue(0)
+        self._slider_scale = 100 if is_position else (1 if max_val > 1000 else 10)
+        self.slider.setRange(round(min_val * self._slider_scale), round(max_val * self._slider_scale))
+        self.spin.setDecimals(2 if is_position else 1)
         self.spin.setRange(min_val, max_val)
         self.spin.setSingleStep(step)
-        self.spin.setValue(0.0)
+        self.spin.setValue(value)
+        self.slider.setValue(round(self.spin.value() * self._slider_scale))
         self.slider.blockSignals(False)
         self.spin.blockSignals(False)
 
@@ -699,7 +695,7 @@ class Revo3MotorSlider(QWidget):
 
     def _on_spin_changed(self, value):
         self.slider.blockSignals(True)
-        self.slider.setValue(int(value * self._slider_scale))
+        self.slider.setValue(round(value * self._slider_scale))
         self.slider.blockSignals(False)
 
         if self.current_mode == MODE_TRAJECTORY:
@@ -823,7 +819,7 @@ class Revo3MotorSlider(QWidget):
     def set_value_silent(self, value):
         self.slider.blockSignals(True)
         self.spin.blockSignals(True)
-        self.slider.setValue(int(value * self._slider_scale))
+        self.slider.setValue(round(value * self._slider_scale))
         self.spin.setValue(value)
         self.slider.blockSignals(False)
         self.spin.blockSignals(False)
@@ -951,11 +947,8 @@ class MitMotorRow(QWidget):
         layout.setSpacing(4)
         self.setLayout(layout)
 
-        joint = MOTOR_JOINT_LABELS.get(self.motor_id, "")
-        label_text = f"M{self.motor_id:02d} {joint}" if joint else f"M{self.motor_id:02d}"
-        self.id_label = QLabel(label_text)
-        self.id_label.setFixedWidth(60)
-        self.id_label.setStyleSheet("font-size: 11px; font-weight: bold;")
+        self.id_label = create_joint_label(self.motor_id)
+        _set_product_joint_tooltip(self.id_label, self.motor_id)
         layout.addWidget(self.id_label)
 
         self.diag_label = QLabel("")
@@ -964,12 +957,12 @@ class MitMotorRow(QWidget):
         self.diag_label.setStyleSheet("font-size: 9px;")
         layout.addWidget(self.diag_label)
 
-        min_pos, max_pos = get_motor_position_range(self.motor_id)
+        min_pos, max_pos = PRODUCT_JOINT_RANGES_DEG[self.motor_id]
 
         # Position spinbox (per-motor range)
         self.pos_spin = QDoubleSpinBox()
         self.pos_spin.setRange(min_pos, max_pos)
-        self.pos_spin.setDecimals(1)
+        self.pos_spin.setDecimals(2)
         self.pos_spin.setSingleStep(MIT_POS_RANGE[2])
         self.pos_spin.setPrefix("P:")
         self.pos_spin.setFixedWidth(80)
@@ -1041,6 +1034,11 @@ class MitMotorRow(QWidget):
         self.kd_spin.setValue(kd)
         self.kp_spin.blockSignals(False)
         self.kd_spin.blockSignals(False)
+
+    def set_position_range(self, limits):
+        was_blocked = self.pos_spin.blockSignals(True)
+        self.pos_spin.setRange(*limits)
+        self.pos_spin.blockSignals(was_blocked)
 
     def update_status(self, value):
         self.status_label.setText(f"{value:.1f}")
@@ -1133,6 +1131,7 @@ class Revo3MotorControlPanel(QWidget):
 
     sig_diag_fetched = Signal(bool, str, int, list, list)
     sig_toggles_fetched = Signal(bool, bool, bool, bool, bool, bool, bool)
+    sig_position_ranges_fetched = Signal(object, object)
     sig_collision_active_fetched = Signal(list)
     sig_control_priority = Signal(bool, int)
     sig_servo_drag_inactive = Signal(int)
@@ -1144,6 +1143,9 @@ class Revo3MotorControlPanel(QWidget):
         super().__init__()
         self.shared_data: Optional['SharedDataManager'] = None
         self._device = None
+        self._position_ranges = None
+        self._position_read_token = None
+        self._position_read_pending = False
         self._slave_id = 1
         self.current_mode = MODE_POSITION
         self._active_servo_drags = set()
@@ -1179,6 +1181,7 @@ class Revo3MotorControlPanel(QWidget):
 
         self.sig_diag_fetched.connect(self._update_diag_ui)
         self.sig_toggles_fetched.connect(self._update_toggles_ui)
+        self.sig_position_ranges_fetched.connect(self._apply_position_ranges)
         self.sig_collision_active_fetched.connect(self._apply_collision_active)
         self.sig_control_priority.connect(self._set_servo_drag_control_priority)
         self.sig_servo_drag_inactive.connect(self._handle_servo_drag_inactive)
@@ -1322,6 +1325,15 @@ class Revo3MotorControlPanel(QWidget):
         self.lbl_diag_result.setVisible(False)
 
         layout.addLayout(top_layout)
+
+        limits_status_layout = QHBoxLayout()
+        self.position_limits_status = QLabel()
+        self.position_limits_status.setWordWrap(True)
+        limits_status_layout.addWidget(self.position_limits_status, 1)
+        self.retry_position_limits_btn = QPushButton()
+        self.retry_position_limits_btn.clicked.connect(self._read_position_limits)
+        limits_status_layout.addWidget(self.retry_position_limits_btn)
+        layout.addLayout(limits_status_layout)
 
         # Top bar 2: Additional settings/actions (moved from bottom settings panel)
         top_layout2 = QHBoxLayout()
@@ -2351,6 +2363,7 @@ class Revo3MotorControlPanel(QWidget):
 
     def update_texts(self):
         self.mode_label.setText(tr("mode") + ":")
+        self._update_position_controls()
         self.mode_combo.setItemText(0, tr("mode_position"))
         self.mode_combo.setItemText(1, tr("mode_current"))
         self.mode_combo.setItemText(2, tr("mode_impedance"))
@@ -2378,10 +2391,13 @@ class Revo3MotorControlPanel(QWidget):
         if hasattr(self, 'spin_speed'):
             self.spin_speed.setToolTip(tr("speed_priority_tooltip"))
 
-        # Update finger group buttons
-        if hasattr(self, 'finger_groups'):
-            for group in self.finger_groups.values():
-                group.update_texts()
+        for group in self.finger_groups.values():
+            group.update_texts()
+            for motor_id, slider in group.motor_sliders.items():
+                _set_product_joint_tooltip(slider.id_label, motor_id)
+        for group in self.mit_groups.values():
+            for motor_id, row in group.motor_rows.items():
+                _set_product_joint_tooltip(row.id_label, motor_id)
 
         # Update info panels
         for panel in [self.info_panel, self.mit_info_panel]:
@@ -2413,6 +2429,10 @@ class Revo3MotorControlPanel(QWidget):
     def _on_mode_changed(self, index):
         if index != MODE_POSITION:
             self._stop_all_servo_drags()
+        if index != self.current_mode:
+            for group in self.finger_groups.values():
+                for row in group.motor_sliders.values():
+                    row.clear_pending_trajectory()
         self.current_mode = index
 
         if hasattr(self, 'traj_bar'):
@@ -2453,6 +2473,8 @@ class Revo3MotorControlPanel(QWidget):
             self.btn_quarter.setVisible(False)
             self.btn_fifth.setVisible(False)
 
+        self._update_position_controls()
+
     # ========================================================================
     # Motor value callbacks
     # ========================================================================
@@ -2461,16 +2483,20 @@ class Revo3MotorControlPanel(QWidget):
         device = self.device
         if not device:
             return
-        if self.current_mode == MODE_POSITION:
+        mode = self.current_mode
+        if mode == MODE_POSITION:
+            if not self._position_target_allowed(motor_id, value):
+                return
             if motor_id in self._active_servo_drags:
                 self._update_servo_drag_target(motor_id, value)
             else:
                 self._run_direct_motion_async(
-                    lambda: self._send_motor_command(motor_id, value)
+                    lambda: self._send_motor_command(motor_id, value, mode)
                 )
             return
         self._run_direct_motion_async(
-            lambda: self._send_motor_command(motor_id, value)
+            lambda: self._send_motor_command(motor_id, value, mode),
+            requires_position_limits=False,
         )
 
     def _servo_drag_blocks_direct_command(self):
@@ -2523,9 +2549,20 @@ class Revo3MotorControlPanel(QWidget):
     def _run_servo_drag_async(self, motor_id, coro_fn):
         return run_control_async(lambda: self._run_servo_drag_locked(motor_id, coro_fn))
 
-    def _run_direct_motion_async(self, coro_fn):
+    def _run_direct_motion_async(self, coro_fn, *, requires_position_limits=True):
+        if requires_position_limits and self._position_ranges is None:
+            return
+        token = self._position_read_token
+
+        async def run_for_current_connection():
+            if token is not self._position_read_token:
+                return
+            if requires_position_limits and self._position_ranges is None:
+                return
+            return await coro_fn()
+
         return run_control_async(
-            lambda: self._run_motion_control_locked(coro_fn, direct=True)
+            lambda: self._run_motion_control_locked(run_for_current_connection, direct=True)
         )
 
     async def _run_motion_control_locked(self, coro_fn, direct=False):
@@ -2551,6 +2588,8 @@ class Revo3MotorControlPanel(QWidget):
 
     def _start_servo_drag(self, motor_id, value):
         if self.current_mode != MODE_POSITION or not self.device:
+            return
+        if not self._position_target_allowed(motor_id, value):
             return
         if motor_id in self._servo_drag_blocked_until_release:
             return
@@ -2579,6 +2618,8 @@ class Revo3MotorControlPanel(QWidget):
         )
 
     async def _start_servo_drag_task(self, device, slave_id, motor_id, value, params, token):
+        if not self._is_servo_drag_token_current(motor_id, token):
+            return
         try:
             await self._await_servo_drag_sdk(
                 f"start M{motor_id:02d}",
@@ -2883,7 +2924,7 @@ class Revo3MotorControlPanel(QWidget):
             if self.shared_data and hasattr(self.shared_data, "end_control_priority"):
                 self.shared_data.end_control_priority()
 
-    async def _send_motor_command(self, motor_id, value):
+    async def _send_motor_command(self, motor_id, value, mode):
         try:
             if self._servo_drag_blocks_direct_command():
                 logger.debug(
@@ -2893,14 +2934,14 @@ class Revo3MotorControlPanel(QWidget):
                 return
             device = self.device
             sid = self.slave_id
-            if self.current_mode == MODE_POSITION:
+            if mode == MODE_POSITION:
                 await device.set_joint_position(sid, motor_id, value)
-            elif self.current_mode == MODE_CURRENT:
+            elif mode == MODE_CURRENT:
                 await device.set_joint_current(sid, motor_id, value)
-            elif self.current_mode == MODE_IMPEDANCE:
+            elif mode == MODE_IMPEDANCE:
                 # ControlMode.Impedance=4, param = coefficient × 100
                 await device.single_joint_control(sid, motor_id, 4, int(value * 100))
-            elif self.current_mode == MODE_DAMPING:
+            elif mode == MODE_DAMPING:
                 # ControlMode.Damping=5, param = coefficient × 100
                 await device.single_joint_control(sid, motor_id, 5, int(value * 100))
         except Exception as e:
@@ -2908,7 +2949,7 @@ class Revo3MotorControlPanel(QWidget):
 
     def _on_mit_value_changed(self, motor_id, params):
         device = self.device
-        if not device:
+        if not device or not self._position_target_allowed(motor_id, params["position"]):
             return
         self._run_direct_motion_async(
             lambda: self._send_mit_command(motor_id, params)
@@ -3002,12 +3043,101 @@ class Revo3MotorControlPanel(QWidget):
     # Device management
     # ========================================================================
 
+    def _update_position_controls(self):
+        ready = self._position_ranges is not None
+        angular_mode = self.current_mode in (MODE_POSITION, MODE_TRAJECTORY, MODE_MIT)
+        waiting = bool(self.device) and not ready
+        self.position_limits_status.setText(tr(
+            "v3_position_limits_loading" if self._position_read_pending else "v3_position_limits_unavailable"
+        ))
+        self.position_limits_status.setVisible(waiting)
+        self.retry_position_limits_btn.setText(tr("v3_retry_position_limits"))
+        self.retry_position_limits_btn.setVisible(waiting)
+        self.retry_position_limits_btn.setEnabled(waiting and not self._position_read_pending)
+        for button in (self.open_all_btn, self.close_all_btn, self.default_gesture_btn, self.run_all_btn,
+                       self.btn_half, self.btn_third, self.btn_quarter, self.btn_fifth, self.btn_two_thirds,
+                       self.btn_three_quarters, self.btn_four_fifths):
+            button.setEnabled(ready)
+        self.zero_all_btn.setEnabled(ready or not angular_mode)
+        for group in self.finger_groups.values():
+            for button in (group.open_btn, group.close_btn, group.run_finger_btn):
+                button.setEnabled(ready)
+            for row in group.motor_sliders.values():
+                row.spin.setEnabled(ready or not angular_mode)
+                row.slider.setEnabled(ready or not angular_mode)
+                row.run_btn.setEnabled(ready)
+        for group in self.mit_groups.values():
+            for row in group.motor_rows.values():
+                for spin in (row.pos_spin, row.vel_spin, row.cur_spin, row.kp_spin, row.kd_spin):
+                    spin.setEnabled(ready)
+
+    def _set_position_ranges(self, ranges):
+        if self._position_ranges == ranges:
+            return
+        self._position_ranges = ranges
+        display_ranges = ranges if ranges is not None else PRODUCT_JOINT_RANGES_DEG
+        for group in self.finger_groups.values():
+            for joint, row in group.motor_sliders.items():
+                row.set_position_range(display_ranges[joint])
+        for group in self.mit_groups.values():
+            for joint, row in group.motor_rows.items():
+                row.set_position_range(display_ranges[joint])
+
+    def _apply_position_ranges(self, token, config):
+        if token is not self._position_read_token:
+            return
+        self._position_read_pending = False
+        minimums = getattr(config, "joint_min_position_deg", ())
+        maximums = getattr(config, "joint_max_position_deg", ())
+        if len(minimums) == len(maximums) == REVO3_ULTRA_JOINT_COUNT:
+            ranges = tuple((round(lo, 2), round(hi, 2)) for lo, hi in zip(minimums, maximums))
+            if all(-327.68 <= lo < hi <= 327.67 for lo, hi in ranges):
+                self._set_position_ranges(ranges)
+        self._update_position_controls()
+        if config is not None:
+            self._update_toggles_ui(
+                config.power_on_auto_calibration_enabled,
+                getattr(config, "touch_screen_enabled", getattr(config, "touch_screen", self.touch_screen_cb.isChecked())),
+                getattr(config, "buzzer_enabled", getattr(config, "buzzer", self.buzzer_cb.isChecked())),
+                getattr(config, "vibration_enabled", getattr(config, "vibration", self.vibration_cb.isChecked())),
+                getattr(config, "teaching_mode_enabled", getattr(config, "teaching_mode", self.teaching_mode_cb.isChecked())),
+                getattr(config, "software_stop_enabled", getattr(config, "software_estop", self.software_e_stop_cb.isChecked())),
+                getattr(config, "use_broadcast_id", self.use_broadcast_id_cb.isChecked()),
+            )
+
+    def _read_position_limits(self):
+        device, token = self.device, self._position_read_token
+        if not device or token is None or self._position_read_pending:
+            return
+        self._position_read_pending = True
+        self._update_position_controls()
+
+        async def fetch_config():
+            try:
+                config = await device.get_config_snapshot()
+            except Exception as error:
+                logger.warning("[Motor] Device configuration read failed: %s", error)
+                config = None
+            self.sig_position_ranges_fetched.emit(token, config)
+
+        run_async(fetch_config)
+
+    def _reset_position_readback(self, token):
+        self._position_read_token = token
+        self._position_read_pending = False
+        for group in self.finger_groups.values():
+            for row in group.motor_sliders.values():
+                row.clear_pending_trajectory()
+        self._set_position_ranges(None)
+        self._update_position_controls()
+
     def set_device(self, device, slave_id, device_info=None, shared_data=None):
         """Set device for Revo3 motor control. Uses SharedDataManager for status polling."""
         self.shared_data = shared_data
         self._device = device
         self._slave_id = slave_id
         self._device_info = device_info
+        self._reset_position_readback(object())
         self.diag_consecutive_failures = 0
         if device and shared_data:
             self.update_timer.start()
@@ -3031,28 +3161,12 @@ class Revo3MotorControlPanel(QWidget):
             QTimer.singleShot(500, self._on_read_diagnostics)
             self.diag_timer.start()
 
-            # Sync hardware toggles via 2.0 DeviceConfig API
-            async def fetch_toggles():
-                if not self.device:
-                    return
-                try:
-                    config = await self.device.get_config_snapshot()
-                    ac = config.power_on_auto_calibration_enabled
-                    ts = getattr(config, 'touch_screen_enabled', getattr(config, 'touch_screen', self.touch_screen_cb.isChecked()))
-                    bz = getattr(config, 'buzzer_enabled', getattr(config, 'buzzer', self.buzzer_cb.isChecked()))
-                    vib = getattr(config, 'vibration_enabled', getattr(config, 'vibration', self.vibration_cb.isChecked()))
-                    tm = getattr(config, 'teaching_mode_enabled', getattr(config, 'teaching_mode', self.teaching_mode_cb.isChecked()))
-                    es = getattr(config, 'software_stop_enabled', getattr(config, 'software_estop', self.software_e_stop_cb.isChecked()))
-                    ub = getattr(config, 'use_broadcast_id', self.use_broadcast_id_cb.isChecked())
-                    self.sig_toggles_fetched.emit(ac, ts, bz, vib, tm, es, ub)
-                except Exception as e:
-                    print(f"[Settings] Failed to sync toggles: {e}")
-
-            run_async(fetch_toggles)
         else:
             self.update_timer.stop()
             self.diag_timer.stop()
             self.collision_ui_timer.stop()
+        if device:
+            self._read_position_limits()
 
     def clear_device(self):
         self._stop_all_servo_drags()
@@ -3088,6 +3202,7 @@ class Revo3MotorControlPanel(QWidget):
         self._update_finger_collision_state()
         self.shared_data = None
         self._device = None
+        self._reset_position_readback(None)
         # Clear all info panels
         for panel in [self.info_panel, self.mit_info_panel]:
             panel.clear_info()
@@ -3121,6 +3236,19 @@ class Revo3MotorControlPanel(QWidget):
     # Global actions
     # ========================================================================
 
+    def _position_target_allowed(self, joint, target):
+        if self._position_ranges is None:
+            return False
+        lo, hi = self._position_ranges[joint]
+        if lo <= target <= hi:
+            return True
+        logger.warning("[Motor] Position target blocked: J%d target %s° outside [%s°, %s°]",
+                       joint, target, lo, hi)
+        return False
+
+    def _position_targets_allowed(self, targets):
+        return all(self._position_target_allowed(joint, target) for joint, target in enumerate(targets))
+
     def _on_finger_action(self, finger_name, action):
         """Handle per-finger Open/Close button click."""
         if self.current_mode != MODE_POSITION or not self.device:
@@ -3134,13 +3262,16 @@ class Revo3MotorControlPanel(QWidget):
             for mid, slider in g.motor_sliders.items():
                 targets[mid] = slider.spin.value()
         # Override this finger's targets
-        for mid, slider in group.motor_sliders.items():
+        for mid in group.motor_sliders:
             if action == "open":
                 target = get_motor_open_position(mid)
             else:
                 target = get_motor_close_position(mid)
             targets[mid] = target
-            slider.set_value_silent(target)
+        if not self._position_targets_allowed(targets):
+            return
+        for mid, slider in group.motor_sliders.items():
+            slider.set_value_silent(targets[mid])
         self._run_direct_motion_async(
             lambda: self.device.set_all_motor_positions(self.slave_id, targets)
         )
@@ -3151,13 +3282,16 @@ class Revo3MotorControlPanel(QWidget):
             return
 
         targets = [0.0] * get_revo3_motor_count()
-        for name, group in self.finger_groups.items():
-            for mid, slider in group.motor_sliders.items():
+        for group in self.finger_groups.values():
+            for mid in group.motor_sliders:
                 open_pos = get_motor_open_position(mid)
                 close_pos = get_motor_close_position(mid)
-                target = open_pos + (close_pos - open_pos) * ratio
-                targets[mid] = target
-                slider.set_value_silent(target)
+                targets[mid] = open_pos + (close_pos - open_pos) * ratio
+        if not self._position_targets_allowed(targets):
+            return
+        for group in self.finger_groups.values():
+            for mid, slider in group.motor_sliders.items():
+                slider.set_value_silent(targets[mid])
 
         if self.current_mode == MODE_POSITION:
             self._run_direct_motion_async(
@@ -3205,6 +3339,8 @@ class Revo3MotorControlPanel(QWidget):
 
         if self.current_mode in (MODE_POSITION, MODE_CURRENT, MODE_IMPEDANCE, MODE_DAMPING, MODE_TRAJECTORY):
             targets = [0.0] * get_revo3_motor_count()
+            if self.current_mode in (MODE_POSITION, MODE_TRAJECTORY) and not self._position_targets_allowed(targets):
+                return
             for group in self.finger_groups.values():
                 for slider in group.motor_sliders.values():
                     slider.set_value_silent(0.0)
@@ -3215,7 +3351,8 @@ class Revo3MotorControlPanel(QWidget):
                 )
             elif self.current_mode == MODE_CURRENT:
                 self._run_direct_motion_async(
-                    lambda: self.device.set_all_motor_currents(self.slave_id, targets)
+                    lambda: self.device.set_all_motor_currents(self.slave_id, targets),
+                    requires_position_limits=False,
                 )
             elif self.current_mode in (MODE_IMPEDANCE, MODE_DAMPING):
                 mode_val = 4 if self.current_mode == MODE_IMPEDANCE else 5
@@ -3223,7 +3360,8 @@ class Revo3MotorControlPanel(QWidget):
                 self._run_direct_motion_async(
                     lambda: self.device.multi_joint_control(
                         self.slave_id, mode_val, params
-                    )
+                    ),
+                    requires_position_limits=False,
                 )
             elif self.current_mode == MODE_TRAJECTORY:
                 p = self._get_traj_params()
@@ -3251,10 +3389,12 @@ class Revo3MotorControlPanel(QWidget):
                     )
 
         elif self.current_mode == MODE_MIT:
+            targets = [0.0] * get_revo3_motor_count()
+            if not self._position_targets_allowed(targets):
+                return
             for group in self.mit_groups.values():
                 group.zero_all()
             # Send batch zeroes
-            targets = [0.0] * get_revo3_motor_count()
             self._run_direct_motion_async(
                 lambda: self.device.set_all_mit_params(
                     self.slave_id, targets, targets, targets, targets, targets
@@ -3276,7 +3416,8 @@ class Revo3MotorControlPanel(QWidget):
         }
 
     def _on_run_motor_trajectory(self, motor_id, target):
-        if not self.device: return
+        if not self.device or not self._position_target_allowed(motor_id, target):
+            return
         p = self._get_traj_params()
         if p['speed'] > 0:
             self._run_direct_motion_async(
@@ -3304,7 +3445,8 @@ class Revo3MotorControlPanel(QWidget):
             )
 
     def _on_run_finger_trajectory(self, finger_name, targets_dict):
-        if not self.device: return
+        if not self.device or self._position_ranges is None:
+            return
         p = self._get_traj_params()
 
         # Build global targets list
@@ -3319,6 +3461,8 @@ class Revo3MotorControlPanel(QWidget):
         for mid, val in targets_dict.items():
             targets[mid] = val
 
+        if not self._position_targets_allowed(targets):
+            return
         if p['speed'] > 0:
             self._run_direct_motion_async(
                 lambda: self.device.move_hand_with_speed_and_gains(
@@ -3333,7 +3477,7 @@ class Revo3MotorControlPanel(QWidget):
             )
 
     def _on_run_all(self):
-        if not self.device or self.current_mode != MODE_TRAJECTORY:
+        if not self.device or self.current_mode != MODE_TRAJECTORY or self._position_ranges is None:
             return
         p = self._get_traj_params()
         targets = [0.0] * get_revo3_motor_count()
@@ -3341,6 +3485,8 @@ class Revo3MotorControlPanel(QWidget):
             for mid, slider in group.motor_sliders.items():
                 targets[mid] = slider.spin.value()
 
+        if not self._position_targets_allowed(targets):
+            return
         if p['speed'] > 0:
             self._run_direct_motion_async(
                 lambda: self.device.move_hand_with_speed_and_gains(

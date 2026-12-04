@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from common_imports import sdk, run_async, logger
 
 from .motor_control_panel_revo3 import (
-    get_revo3_finger_names, get_revo3_finger_motors, MOTOR_JOINT_LABELS, get_motor_position_range
+    create_joint_label, get_revo3_finger_names, get_revo3_finger_motors
 )
 
 # Parameter Type ID
@@ -26,6 +26,17 @@ PARAM_DEF = {
     MODE_SPEED_LIMITS: (tr("v3_speed_limits"), 0.0, 110.0, "rpm"),
     MODE_JOINT_PROTECT: (tr("v3_joint_protect_current"), 0.0, 2000.0, "mA"),
 }
+
+# Existing editor bounds for writing position-limit configuration.
+FINGER_ABD_EDIT_BOUNDS = ((-30, 10), (-25, 20), (-20, 25), (-10, 30))
+FINGER_FLEX_EDIT_BOUNDS = ((-5, 90), (-10, 90), (-20, 90))
+THUMB_EDIT_BOUNDS = ((0, 75), (-10, 90), (-20, 90), (0, 110), (0, 105))
+
+def _position_limit_edit_bounds(joint):
+    if joint >= 16:
+        return THUMB_EDIT_BOUNDS[joint - 16]
+    finger, axis = divmod(joint, 4)
+    return FINGER_FLEX_EDIT_BOUNDS[axis - 1] if axis else FINGER_ABD_EDIT_BOUNDS[finger]
 
 class QRangeSlider(QWidget):
     rangeChanged = Signal(float, float)
@@ -147,6 +158,7 @@ class ConfigSlider(QWidget):
         self.set_callback = set_callback
         self.current_mode = MODE_POS_LIMITS
         self._slider_scale = 10.0
+        self._position_readback = None
         self._setup_ui()
 
     def _setup_ui(self):
@@ -154,11 +166,7 @@ class ConfigSlider(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
 
-        joint = MOTOR_JOINT_LABELS.get(self.motor_id, "")
-        label_text = f"M{self.motor_id:02d} {joint}" if joint else f"M{self.motor_id:02d}"
-        self.id_label = QLabel(label_text)
-        self.id_label.setFixedWidth(65)
-        self.id_label.setStyleSheet("font-size: 11px; font-weight: bold;")
+        self.id_label = create_joint_label(self.motor_id)
         layout.addWidget(self.id_label)
 
         # Min spinbox
@@ -194,7 +202,7 @@ class ConfigSlider(QWidget):
         _, min_val, max_val, suffix = PARAM_DEF[mode_id]
 
         if mode_id == MODE_POS_LIMITS:
-            min_val, max_val = get_motor_position_range(self.motor_id)
+            min_val, max_val = _position_limit_edit_bounds(self.motor_id)
 
         self.single_slider.setRange(int(min_val * self._slider_scale), int(max_val * self._slider_scale))
         self.range_slider.setRange(min_val, max_val)
@@ -236,6 +244,19 @@ class ConfigSlider(QWidget):
         self.spin_max.blockSignals(False)
         self.single_slider.blockSignals(False)
         self.range_slider.blockSignals(False)
+
+    def set_position_readback(self, limits):
+        self._position_readback = limits
+        self.update_readback_tooltip()
+
+    def update_readback_tooltip(self):
+        if self._position_readback is None:
+            self.id_label.setToolTip("")
+            return
+        minimum, maximum = self._position_readback
+        self.id_label.setToolTip(
+            tr("v3_position_limit_readback").format(minimum=minimum, maximum=maximum)
+        )
 
     def _on_single_slider_value_changed(self, val):
         if not self.spin_max.signalsBlocked():
@@ -357,7 +378,8 @@ class Revo3MotorConfigPanel(QWidget):
         self._set_parameter_state(False)
 
     def update_texts(self):
-        pass # Handle any translations later
+        for slider in self.all_sliders.values():
+            slider.update_readback_tooltip()
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -620,6 +642,8 @@ class Revo3MotorConfigPanel(QWidget):
         self._parameters_ready = ready
         for slider in self.all_sliders.values():
             slider.setEnabled(ready)
+            if not ready:
+                slider.set_position_readback(None)
         self.parameter_status.setText(message)
         self.parameter_status.setVisible(bool(message))
 
@@ -651,7 +675,9 @@ class Revo3MotorConfigPanel(QWidget):
                 if len(min_pos) != 21 or len(max_pos) != 21:
                     raise ValueError("Expected 21 joint position limits")
                 for i in self.all_sliders:
-                    self.all_sliders[i].set_value_silently(max_pos[i], min_pos[i])
+                    slider = self.all_sliders[i]
+                    slider.set_value_silently(max_pos[i], min_pos[i])
+                    slider.set_position_readback((min_pos[i], max_pos[i]))
             elif self.current_mode == MODE_SPEED_LIMITS:
                 min_spd = list(config.joint_min_speed_rpm)
                 max_spd = list(config.joint_max_speed_rpm)
