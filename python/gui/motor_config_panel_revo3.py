@@ -22,9 +22,9 @@ MODE_POS_LIMITS = 2
 MODE_SPEED_LIMITS = 3
 
 PARAM_DEF = {
-    MODE_POS_LIMITS: (tr("v3_position_limits"), -30.0, 130.0, "°"),
-    MODE_SPEED_LIMITS: (tr("v3_speed_limits"), 0.0, 110.0, "rpm"),
-    MODE_JOINT_PROTECT: (tr("v3_joint_protect_current"), 0.0, 2000.0, "mA"),
+    MODE_POS_LIMITS: (tr("position_limits"), -30.0, 130.0, "°"),
+    MODE_SPEED_LIMITS: (tr("speed_limits"), 0.0, 110.0, "rpm"),
+    MODE_JOINT_PROTECT: (tr("joint_protect_current"), 0.0, 2000.0, "mA"),
 }
 
 # Existing editor bounds for writing position-limit configuration.
@@ -255,7 +255,7 @@ class ConfigSlider(QWidget):
             return
         minimum, maximum = self._position_readback
         self.id_label.setToolTip(
-            tr("v3_position_limit_readback").format(minimum=minimum, maximum=maximum)
+            tr("position_limit_readback").format(minimum=minimum, maximum=maximum)
         )
 
     def _on_single_slider_value_changed(self, val):
@@ -396,12 +396,12 @@ class Revo3MotorConfigPanel(QWidget):
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         top_bar.addWidget(self.mode_combo)
 
-        self.refresh_btn = QPushButton(tr("v3_read_parameters"))
+        self.refresh_btn = QPushButton(tr("read_parameters"))
         self.refresh_btn.setFixedWidth(120)
         self.refresh_btn.clicked.connect(self._on_refresh_data)
         top_bar.addWidget(self.refresh_btn)
 
-        self.auto_refresh_cb = QCheckBox(tr("v3_auto_refresh"))
+        self.auto_refresh_cb = QCheckBox(tr("auto_refresh"))
         self.auto_refresh_cb.setChecked(True)
         self.auto_refresh_cb.stateChanged.connect(self._on_auto_refresh_changed)
         top_bar.addWidget(self.auto_refresh_cb)
@@ -504,7 +504,7 @@ class Revo3MotorConfigPanel(QWidget):
         slot6_layout.addWidget(self.turbo_group)
 
         # Build Global Settings for the 6th slot (row 1, col 2)
-        self.global_group = QGroupBox(tr("v3_global_settings"))
+        self.global_group = QGroupBox(tr("global_settings"))
         self.global_group.setStyleSheet(f"""
             QGroupBox {{
                 font-weight: bold;
@@ -545,7 +545,7 @@ class Revo3MotorConfigPanel(QWidget):
         self.calib_current_spin.setSuffix(" mA")
         self.calib_current_spin.setDecimals(1)
         self.calib_current_btn = QPushButton(tr("btn_set"))
-        add_global_row(tr("v3_calibration_current"), self.calib_current_spin, self.calib_current_btn, self._on_set_calibration_current)
+        add_global_row(tr("calibration_current"), self.calib_current_spin, self.calib_current_btn, self._on_set_calibration_current)
 
         self.max_continuous_current_spin = QDoubleSpinBox()
         self.max_continuous_current_spin.setRange(0.0, 5000.0)
@@ -555,7 +555,7 @@ class Revo3MotorConfigPanel(QWidget):
         self.max_continuous_current_spin.setToolTip("Write-only: applies to all joints; no device readback")
         self.max_continuous_current_btn = QPushButton(tr("btn_set"))
         add_global_row(
-            tr("v3_max_continuous_current"),
+            tr("max_continuous_current"),
             self.max_continuous_current_spin,
             self.max_continuous_current_btn,
             self._on_set_max_continuous_current,
@@ -661,7 +661,7 @@ class Revo3MotorConfigPanel(QWidget):
                 return
             if self.current_mode == MODE_JOINT_PROTECT:
                 if not hasattr(config, "joint_protect_current_ma"):
-                    self._set_parameter_state(False, tr("v3_joint_protect_sdk_required"))
+                    self._set_parameter_state(False, tr("joint_protect_sdk_required"))
                     return
                 values = list(config.joint_protect_current_ma)
                 if len(values) != 21:
@@ -686,7 +686,7 @@ class Revo3MotorConfigPanel(QWidget):
                 for i in self.all_sliders:
                     self.all_sliders[i].set_value_silently(max_spd[i], min_spd[i])
         except Exception as error:
-            self._set_parameter_state(False, tr("v3_parameter_refresh_failed"))
+            self._set_parameter_state(False, tr("parameter_refresh_failed"))
             self.consecutive_failures += 1
             logger.warning(
                 "[MotorConfig] Refresh failed (%s consecutive): %s",

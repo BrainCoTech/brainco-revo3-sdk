@@ -255,7 +255,7 @@ def create_joint_label(joint_id):
 def _set_product_joint_tooltip(label, motor_id):
     if 0 <= motor_id < len(PRODUCT_JOINT_RANGES_DEG):
         minimum, maximum = PRODUCT_JOINT_RANGES_DEG[motor_id]
-        label.setToolTip(tr("v3_product_joint_range").format(minimum=minimum, maximum=maximum))
+        label.setToolTip(tr("product_joint_range").format(minimum=minimum, maximum=maximum))
 
 # Close presets target flexion joints; Abd, CMC Abd, and CMC Rotation stay neutral.
 FLEXION_JOINT_IDS = {
@@ -325,7 +325,7 @@ class DeviceInfoPanel(QWidget):
         self.setLayout(vl)
 
         self.group_dev = QGroupBox(tr("device_info"))
-        self.group_motor = QGroupBox(tr("v3_motor_status_info"))
+        self.group_motor = QGroupBox(tr("motor_status_info"))
 
         is_dark = is_dark_mode()
         bg_dev = "#2d3748" if is_dark else "#f8f9fa"
@@ -366,13 +366,13 @@ class DeviceInfoPanel(QWidget):
 
         # Device info UI
         l_dev = QVBoxLayout()
-        self.lbl_type = QLabel(f"{tr('v3_model')}: --")
-        self.lbl_hw = QLabel(f"{tr('v3_hw')}: --")
-        self.lbl_fw = QLabel(f"{tr('v3_fw')}: --")
-        self.lbl_sn = QLabel(f"{tr('v3_sn')}: --")
-        self.lbl_sku = QLabel(f"{tr('v3_sku')}: --")
-        self.lbl_touch_layout = QLabel(f"{tr('v3_touch_layout')}: --")
-        self.lbl_online = QLabel(f"{tr('v3_online')}: --")
+        self.lbl_type = QLabel(f"{tr('model')}: --")
+        self.lbl_hw = QLabel(f"{tr('hw')}: --")
+        self.lbl_fw = QLabel(f"{tr('fw')}: --")
+        self.lbl_sn = QLabel(f"{tr('sn')}: --")
+        self.lbl_sku = QLabel(f"{tr('sku')}: --")
+        self.lbl_touch_layout = QLabel(f"{tr('touch_layout_label')}: --")
+        self.lbl_online = QLabel(f"{tr('online')}: --")
         for lbl in [
             self.lbl_type,
             self.lbl_hw,
@@ -387,8 +387,8 @@ class DeviceInfoPanel(QWidget):
 
         # Motor status UI
         l_motor = QVBoxLayout()
-        self.lbl_temp = QLabel(f"{tr('v3_temp')}: --")
-        self.lbl_errors = QLabel(f"{tr('v3_errors')}: --")
+        self.lbl_temp = QLabel(f"{tr('temp')}: --")
+        self.lbl_errors = QLabel(f"{tr('error_nodes')}: --")
         self.lbl_last_update = QLabel("")
         self.lbl_last_update.setStyleSheet("color: #999; font-size: 10px;")
         for lbl in [self.lbl_temp, self.lbl_errors, self.lbl_last_update]:
@@ -431,26 +431,26 @@ class DeviceInfoPanel(QWidget):
             cnt = bin(online).count('1')
             offline = [f"M{i}" for i in range(total) if not (online & (1 << i))]
             if offline:
-                self.lbl_online.setText(f"{tr('v3_online')}: ⚠ {cnt}/{total}")
-                self.lbl_online.setToolTip(f"{tr('v3_offline')}: {', '.join(offline)}")
+                self.lbl_online.setText(f"{tr('online')}: ⚠ {cnt}/{total}")
+                self.lbl_online.setToolTip(f"{tr('offline')}: {', '.join(offline)}")
                 self.lbl_online.setStyleSheet("color: #e74c3c; font-weight: bold;")
             else:
-                self.lbl_online.setText(f"{tr('v3_online')}: ✅ {cnt}/{total}")
+                self.lbl_online.setText(f"{tr('online')}: ✅ {cnt}/{total}")
                 self.lbl_online.setToolTip("")
                 self.lbl_online.setStyleSheet("")
         if temps is not None and len(temps) >= 21:
             max_t = max(temps[:21])
             max_i = temps[:21].index(max_t)
             color = "#e74c3c" if max_t >= 60 else ("#e67e22" if max_t >= 45 else "")
-            self.lbl_temp.setText(f"{tr('v3_temp')}: {int(max_t)}°C {tr('v3_max_temp')} (M{max_i})")
+            self.lbl_temp.setText(f"{tr('temp')}: {int(max_t)}°C {tr('max_temp')} (M{max_i})")
             self.lbl_temp.setStyleSheet(f"color: {color};" if color else "")
         if errors is not None:
             err_count = sum(1 for e in errors[:21] if e != 0)
             if err_count:
-                self.lbl_errors.setText(f"{tr('v3_errors')}: ❌ {err_count}")
+                self.lbl_errors.setText(f"{tr('error_nodes')}: ❌ {err_count}")
                 self.lbl_errors.setStyleSheet("color: #e74c3c; font-weight: bold;")
             else:
-                self.lbl_errors.setText(f"{tr('v3_errors')}: ✅ {tr('v3_no_errors')}")
+                self.lbl_errors.setText(f"{tr('error_nodes')}: ✅ {tr('no_errors')}")
                 self.lbl_errors.setStyleSheet(f"color: {COLORS['primary']};")
         self.lbl_last_update.setText(f"Updated: {time.strftime('%H:%M:%S')}")
 
@@ -474,24 +474,24 @@ class DeviceInfoPanel(QWidget):
         self.lbl_last_update.setText("")
 
     def _refresh_static_info_labels(self):
-        self.lbl_type.setText(f"{tr('v3_model')}: {self._info_values['model']}")
-        self.lbl_hw.setText(f"{tr('v3_hw')}: {self._info_values['hw']}")
-        self.lbl_fw.setText(f"{tr('v3_fw')}: {self._info_values['fw']}")
-        self.lbl_sn.setText(f"{tr('v3_sn')}: {self._info_values['sn']}")
-        self.lbl_sku.setText(f"{tr('v3_sku')}: {self._info_values['sku']}")
-        self.lbl_touch_layout.setText(f"{tr('v3_touch_layout')}: {self._info_values['touch_layout']}")
+        self.lbl_type.setText(f"{tr('model')}: {self._info_values['model']}")
+        self.lbl_hw.setText(f"{tr('hw')}: {self._info_values['hw']}")
+        self.lbl_fw.setText(f"{tr('fw')}: {self._info_values['fw']}")
+        self.lbl_sn.setText(f"{tr('sn')}: {self._info_values['sn']}")
+        self.lbl_sku.setText(f"{tr('sku')}: {self._info_values['sku']}")
+        self.lbl_touch_layout.setText(f"{tr('touch_layout_label')}: {self._info_values['touch_layout']}")
 
     def update_texts(self):
         self.group_dev.setTitle(tr("device_info"))
-        self.group_motor.setTitle(tr("v3_motor_status_info"))
+        self.group_motor.setTitle(tr("motor_status_info"))
         self._refresh_static_info_labels()
         # Simplistic approach: if not connected, just reset format, else it updates automatically on next poll
         if "⚠" not in self.lbl_online.text() and "✅" not in self.lbl_online.text():
-            self.lbl_online.setText(f"{tr('v3_online')}: --")
+            self.lbl_online.setText(f"{tr('online')}: --")
         if "max" not in self.lbl_temp.text() and "最高" not in self.lbl_temp.text():
-            self.lbl_temp.setText(f"{tr('v3_temp')}: --")
+            self.lbl_temp.setText(f"{tr('temp')}: --")
         if "❌" not in self.lbl_errors.text() and "✅" not in self.lbl_errors.text():
-            self.lbl_errors.setText(f"{tr('v3_errors')}: --")
+            self.lbl_errors.setText(f"{tr('error_nodes')}: --")
 
 
 class _GuiAsyncRunner:
@@ -1294,19 +1294,19 @@ class Revo3MotorControlPanel(QWidget):
 
         top_layout.addWidget(QLabel("|"))
 
-        self.btn_read_diag = QPushButton(tr("v3_diag_read"))
+        self.btn_read_diag = QPushButton(tr("diag_read"))
         self.btn_read_diag.clicked.connect(self._on_read_diagnostics)
         top_layout.addWidget(self.btn_read_diag)
 
-        self.clear_faults_btn = QPushButton(tr("v3_clear_faults"))
+        self.clear_faults_btn = QPushButton(tr("clear_faults"))
         self.clear_faults_btn.clicked.connect(self._on_clear_motor_faults)
         top_layout.addWidget(self.clear_faults_btn)
 
-        self.manual_calib_btn = QPushButton(tr("v3_manual_calibration"))
+        self.manual_calib_btn = QPushButton(tr("btn_manual_calibration"))
         self.manual_calib_btn.clicked.connect(self._on_manual_calibration)
         top_layout.addWidget(self.manual_calib_btn)
 
-        self.reset_finger_btn = QPushButton(tr("v3_reset_finger_defaults"))
+        self.reset_finger_btn = QPushButton(tr("reset_finger_defaults"))
         self.reset_finger_btn.clicked.connect(self._on_reset_finger_defaults)
         top_layout.addWidget(self.reset_finger_btn)
 
@@ -1340,12 +1340,12 @@ class Revo3MotorControlPanel(QWidget):
         top_layout2.setSpacing(12)
 
         # --- Quick actions ---
-        self.auto_calib_cb = QPushButton(tr("v3_auto_calibration"))
+        self.auto_calib_cb = QPushButton(tr("auto_calibration"))
         self.auto_calib_cb.setCheckable(True)
         self.auto_calib_cb.clicked.connect(self._on_set_power_on_auto_calibration)
         top_layout2.addWidget(self.auto_calib_cb)
 
-        self.touch_screen_cb = QPushButton(tr("v3_touch_screen"))
+        self.touch_screen_cb = QPushButton(tr("touch_screen"))
         self.touch_screen_cb.setCheckable(True)
         self.touch_screen_cb.clicked.connect(self._on_touch_screen_changed)
         top_layout2.addWidget(self.touch_screen_cb)
@@ -1360,23 +1360,23 @@ class Revo3MotorControlPanel(QWidget):
         self.vibration_cb.clicked.connect(self._on_vibration_changed)
         top_layout2.addWidget(self.vibration_cb)
 
-        self.teaching_mode_cb = QPushButton(tr("v3_teaching_mode"))
+        self.teaching_mode_cb = QPushButton(tr("btn_teaching_mode"))
         self.teaching_mode_cb.setCheckable(True)
         self.teaching_mode_cb.clicked.connect(self._on_teaching_mode_changed)
         top_layout2.addWidget(self.teaching_mode_cb)
 
-        self.software_e_stop_cb = QPushButton(tr("v3_software_e_stop"))
+        self.software_e_stop_cb = QPushButton(tr("software_e_stop"))
         self.software_e_stop_cb.setCheckable(True)
         self.software_e_stop_cb.clicked.connect(self._on_software_e_stop_changed)
         top_layout2.addWidget(self.software_e_stop_cb)
 
-        self.use_broadcast_id_cb = QPushButton(tr("v3_use_broadcast_id"))
+        self.use_broadcast_id_cb = QPushButton(tr("use_broadcast_id"))
         self.use_broadcast_id_cb.setCheckable(True)
         self.use_broadcast_id_cb.setChecked(True)
         self.use_broadcast_id_cb.clicked.connect(self._on_use_broadcast_id_changed)
         top_layout2.addWidget(self.use_broadcast_id_cb)
 
-        self.err_log_cb = QPushButton(tr("v3_motor_fault_log"))
+        self.err_log_cb = QPushButton(tr("motor_fault_log"))
         self.err_log_cb.setCheckable(True)
         self.err_log_cb.setChecked(False)
         self.err_log_cb.clicked.connect(self._on_motor_fault_log_changed)
@@ -2373,18 +2373,18 @@ class Revo3MotorControlPanel(QWidget):
         self.open_all_btn.setText(tr("btn_open_all"))
         self.close_all_btn.setText(tr("btn_close_all"))
         self.zero_all_btn.setText(tr("btn_zero_all"))
-        self.auto_calib_cb.setText(tr("v3_auto_calibration"))
-        self.manual_calib_btn.setText(tr("v3_manual_calibration"))
-        self.clear_faults_btn.setText(tr("v3_clear_faults"))
-        self.reset_finger_btn.setText(tr("v3_reset_finger_defaults"))
-        self.touch_screen_cb.setText(tr("v3_touch_screen"))
+        self.auto_calib_cb.setText(tr("auto_calibration"))
+        self.manual_calib_btn.setText(tr("btn_manual_calibration"))
+        self.clear_faults_btn.setText(tr("clear_faults"))
+        self.reset_finger_btn.setText(tr("reset_finger_defaults"))
+        self.touch_screen_cb.setText(tr("touch_screen"))
         self.buzzer_cb.setText(tr("buzzer"))
         self.vibration_cb.setText(tr("vibration"))
-        self.teaching_mode_cb.setText(tr("v3_teaching_mode"))
-        self.software_e_stop_cb.setText(tr("v3_software_e_stop"))
-        self.use_broadcast_id_cb.setText(tr("v3_use_broadcast_id"))
-        self.err_log_cb.setText(tr("v3_motor_fault_log"))
-        self.btn_read_diag.setText(tr("v3_diag_read"))
+        self.teaching_mode_cb.setText(tr("btn_teaching_mode"))
+        self.software_e_stop_cb.setText(tr("software_e_stop"))
+        self.use_broadcast_id_cb.setText(tr("use_broadcast_id"))
+        self.err_log_cb.setText(tr("motor_fault_log"))
+        self.btn_read_diag.setText(tr("diag_read"))
 
         if hasattr(self, 'lbl_speed_or'):
             self.lbl_speed_or.setText(tr("or_speed") + "(rpm):")
@@ -3048,10 +3048,10 @@ class Revo3MotorControlPanel(QWidget):
         angular_mode = self.current_mode in (MODE_POSITION, MODE_TRAJECTORY, MODE_MIT)
         waiting = bool(self.device) and not ready
         self.position_limits_status.setText(tr(
-            "v3_position_limits_loading" if self._position_read_pending else "v3_position_limits_unavailable"
+            "position_limits_loading" if self._position_read_pending else "position_limits_unavailable"
         ))
         self.position_limits_status.setVisible(waiting)
-        self.retry_position_limits_btn.setText(tr("v3_retry_position_limits"))
+        self.retry_position_limits_btn.setText(tr("retry_position_limits"))
         self.retry_position_limits_btn.setVisible(waiting)
         self.retry_position_limits_btn.setEnabled(waiting and not self._position_read_pending)
         for button in (self.open_all_btn, self.close_all_btn, self.default_gesture_btn, self.run_all_btn,

@@ -163,10 +163,10 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(self.tabs, 1)
 
         self.motor_panel_revo3 = Revo3MotorControlPanel()
-        self.tabs.addTab(self.motor_panel_revo3, "🎮 " + tr("motor_control_v3"))
+        self.tabs.addTab(self.motor_panel_revo3, "🎮 " + tr("motor_control"))
 
         self.config_panel_revo3 = Revo3MotorConfigPanel()
-        self.tabs.addTab(self.config_panel_revo3, "⚙ " + tr("v3_motor_config"))
+        self.tabs.addTab(self.config_panel_revo3, "⚙ " + tr("motor_config"))
 
         self.touch_panel = Revo3TouchPanel()
         self.tabs.addTab(self.touch_panel, "👆 " + tr("touch_sensor"))
@@ -281,8 +281,8 @@ class MainWindow(QMainWindow):
             if hasattr(panel, "update_texts"):
                 panel.update_texts()
         names = [
-            (self.motor_panel_revo3, "🎮 " + tr("motor_control_v3")),
-            (self.config_panel_revo3, "⚙ " + tr("v3_motor_config")),
+            (self.motor_panel_revo3, "🎮 " + tr("motor_control")),
+            (self.config_panel_revo3, "⚙ " + tr("motor_config")),
             (self.touch_panel, "👆 " + tr("touch_sensor")),
             (self.teaching_panel, "🎓 " + tr("teaching_mode")),
             (self.dfu_panel, "🔄 " + tr("dfu_upgrade")),
