@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import io
 import json
+import math
 import time
 import zipfile
 from pathlib import Path
@@ -106,16 +107,29 @@ def support_manifest(hand, include_serial: bool) -> dict:
 
 
 async def capture_records(hand, duration: float, rate: float) -> list[dict]:
+    if not math.isfinite(duration) or duration <= 0 or not math.isfinite(rate) or rate <= 0:
+        raise ValueError("Duration and rate must be finite and positive")
     records = []
     sub = hand.state.subscribe(period=1.0 / rate)
-    try:
-        deadline = time.monotonic() + duration
+    deadline = time.monotonic() + duration
+
+    async def collect():
         while time.monotonic() < deadline:
             state = await sub.next()
             health = await hand.health.snapshot()
             records.append(snapshot_record(hand, state, health))
+
+    reader = asyncio.create_task(collect())
+    try:
+        done, _ = await asyncio.wait([reader], timeout=duration)
+        if done:
+            reader.result()  # Propagate transport failures, including device timeouts.
     finally:
-        sub.close()
+        reader.cancel()
+        try:
+            sub.close()
+        finally:
+            await asyncio.gather(reader, return_exceptions=True)
     return records
 
 
@@ -161,9 +175,11 @@ async def connected_command(args: argparse.Namespace) -> None:
             output, support_manifest(hand, args.include_serial), records
         )
     finally:
-        if hand is not None:
-            await hand.close()
-        await manager.close()
+        try:
+            if hand is not None:
+                await hand.close()
+        finally:
+            await manager.close()
 
 
 def replay(path: str) -> None:
@@ -193,7 +209,12 @@ def parse_args() -> argparse.Namespace:
     bundle_parser.add_argument("--include-serial", action="store_true")
     replay_parser = subparsers.add_parser("replay")
     replay_parser.add_argument("input")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.command in ("record", "bundle") and any(
+        not math.isfinite(value) or value <= 0 for value in (args.duration, args.rate)
+    ):
+        parser.error("--duration and --rate must be finite and positive")
+    return args
 
 
 if __name__ == "__main__":
