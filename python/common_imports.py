@@ -57,11 +57,6 @@ def int_to_baudrate(value: int):
     if value in baudrate_map:
         return baudrate_map[value]
 
-    try:
-        return baud_cls(value)
-    except Exception:
-        pass
-
     raise ValueError(
         f"Invalid RS485 baudrate: {value} bps. Supported values: [1000000, 2000000, 3000000, 5000000]"
     )
@@ -138,7 +133,7 @@ def get_model_name(model) -> str:
         "Basic": "Revo3 Basic (13 DoF)",
         "BasicTouch": "Revo3 Basic Touch (13 DoF)",
     }
-    name = str(model) if hasattr(model, "int_value") else ""
+    name = str(model).rsplit(".", 1)[-1] if hasattr(model, "int_value") else ""
     if name in descriptions:
         return descriptions[name]
 

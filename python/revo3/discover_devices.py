@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Discover Revo3 devices for connection troubleshooting."""
 
+from contextlib import AsyncExitStack
 import argparse
 import asyncio
 import os
@@ -32,21 +33,14 @@ def parse_protocol(value):
 def parse_canfd_data_baudrate(value):
     if value is None:
         return None
-    v = str(value).lower().strip().rstrip("m").rstrip("mbps").rstrip("bps")
-    try:
-        val = int(v)
-    except ValueError:
-        raise ValueError(f"Invalid CANFD data baudrate: {value}")
-    if val == 1 or val == 1000000:
-        return sdk.CanFdBaudrate.Baud1Mbps
-    elif val == 2 or val == 2000000:
-        return sdk.CanFdBaudrate.Baud2Mbps
-    elif val == 4 or val == 4000000:
-        return sdk.CanFdBaudrate.Baud4Mbps
-    elif val == 5 or val == 5000000:
-        return sdk.CanFdBaudrate.Baud5Mbps
-    else:
-        raise ValueError(f"Invalid CANFD data baudrate: {value}. Options: 1M, 2M, 4M, 5M")
+    text = str(value).strip().lower()
+    rates = {1: sdk.CanFdBaudrate.Baud1Mbps, 2: sdk.CanFdBaudrate.Baud2Mbps,
+             4: sdk.CanFdBaudrate.Baud4Mbps, 5: sdk.CanFdBaudrate.Baud5Mbps}
+    for mbps, rate in rates.items():
+        if text in {str(mbps), f"{mbps}m", f"{mbps}mbps", str(mbps * 1_000_000),
+                    f"{mbps * 1_000_000}bps"}:
+            return rate
+    raise ValueError(f"Invalid CANFD data baudrate: {value}. Options: 1M, 2M, 4M, 5M")
 
 
 def format_baudrate(value: int) -> str:
@@ -85,74 +79,73 @@ async def main():
 
     configure_example_logging(sdk.LogLevel.Debug if args.verbose else sdk.LogLevel.Warn)
 
-    manager = sdk.Manager()
-    devices = await manager.discover(
-        scan_all=args.scan_all,
-        port=args.port,
-        protocol=parse_protocol(args.protocol),
-        slave_id=args.slave_id,
-        modbus_baudrate=parse_modbus_baudrate(args.modbus_baudrate),
-        canfd_data_baudrate=parse_canfd_data_baudrate(args.canfd_data_baudrate),
-    )
-
-    if not devices:
-        print("No Revo3 device detected.")
-        await manager.close()
-        return 1
-
-    print(f"Found {len(devices)} responding endpoint(s):")
-    for index, device in enumerate(devices, start=1):
-        side_val = (
-            getattr(device.hand_side, "name", str(device.hand_side))
-            if device.hand_side
-            else "Unknown"
-        )
-        print(
-            f"[{index}] {get_protocol_display_name(device.protocol_type)} "
-            f"{device.port_name} slave={device.slave_id} "
-            f"{format_endpoint_baudrates(device)} "
-            f'hw="{get_model_name(device.model)}" side={side_val} '
-            f"serial={device.serial_number or 'unknown'} "
-            f"fw={device.firmware_version or 'unknown'}"
+    async with AsyncExitStack() as cleanup:
+        manager = sdk.Manager()
+        cleanup.push_async_callback(manager.close)
+        devices = await manager.discover(
+            scan_all=args.scan_all,
+            port=args.port,
+            protocol=parse_protocol(args.protocol),
+            slave_id=args.slave_id,
+            modbus_baudrate=parse_modbus_baudrate(args.modbus_baudrate),
+            canfd_data_baudrate=parse_canfd_data_baudrate(args.canfd_data_baudrate),
         )
 
-    supported_devices = [device for device in devices if revo3_uses_motor_api(device.model)]
-    if len(supported_devices) != len(devices):
-        print(
-            "Some endpoints responded, but their model is unavailable or unsupported. "
-            "This does not mean the transport received no response. "
-            "Initialization is skipped for those endpoints."
-        )
-    if not supported_devices:
-        await manager.close()
-        return 2
+        if not devices:
+            print("No Revo3 device detected.")
+            return 1
 
-    hand = await manager.connect(supported_devices[0])
-    info = hand.device_info
-    firmware = hand.firmware_info
-    print("\nInitialized first device and read device info:")
-    if info is None:
-        print("Device identity: unavailable")
-    else:
-        side_str = getattr(info.hand_side, "name", str(info.hand_side))
-        print(f"Device:   {info.serial_number or 'unknown'} ({side_str})")
-        print(
-            f"Model: {get_model_name(info.model)} | "
-            f"Hardware revision: {info.hardware_revision or 'unknown'}"
-        )
-    print(f"Firmware: {firmware.controller_firmware_version or 'unknown'}")
-    touch_layout = hand.touch.layout
-    if touch_layout is None:
-        print("Touch: unavailable")
-    else:
-        regions = ", ".join(
-            f"{getattr(region.region, 'name', region.region)}:{len(region.module_ids)}"
-            for region in touch_layout.regions
-        )
-        print(f"Touch: {len(touch_layout.modules)} modules ({regions})")
-    await hand.close()
-    await manager.close()
-    return 0
+        print(f"Found {len(devices)} responding endpoint(s):")
+        for index, device in enumerate(devices, start=1):
+            side_val = (
+                getattr(device.hand_side, "name", str(device.hand_side))
+                if device.hand_side
+                else "Unknown"
+            )
+            print(
+                f"[{index}] {get_protocol_display_name(device.protocol_type)} "
+                f"{device.port_name} slave={device.slave_id} "
+                f"{format_endpoint_baudrates(device)} "
+                f'hw="{get_model_name(device.model)}" side={side_val} '
+                f"serial={device.serial_number or 'unknown'} "
+                f"fw={device.firmware_version or 'unknown'}"
+            )
+
+        supported_devices = [device for device in devices if revo3_uses_motor_api(device.model)]
+        if len(supported_devices) != len(devices):
+            print(
+                "Some endpoints responded, but their model is unavailable or unsupported. "
+                "This does not mean the transport received no response. "
+                "Initialization is skipped for those endpoints."
+            )
+        if not supported_devices:
+            return 2
+
+        hand = await manager.connect(supported_devices[0])
+        cleanup.push_async_callback(hand.close)
+        info = hand.device_info
+        firmware = hand.firmware_info
+        print("\nInitialized first device and read device info:")
+        if info is None:
+            print("Device identity: unavailable")
+        else:
+            side_str = getattr(info.hand_side, "name", str(info.hand_side))
+            print(f"Device:   {info.serial_number or 'unknown'} ({side_str})")
+            print(
+                f"Model: {get_model_name(info.model)} | "
+                f"Hardware revision: {info.hardware_revision or 'unknown'}"
+            )
+        print(f"Firmware: {firmware.controller_firmware_version or 'unknown'}")
+        touch_layout = hand.touch.layout
+        if touch_layout is None:
+            print("Touch: unavailable")
+        else:
+            regions = ", ".join(
+                f"{getattr(region.region, 'name', region.region)}:{len(region.module_ids)}"
+                for region in touch_layout.regions
+            )
+            print(f"Touch: {len(touch_layout.modules)} modules ({regions})")
+        return 0
 
 
 if __name__ == "__main__":
