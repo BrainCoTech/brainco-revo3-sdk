@@ -9,7 +9,7 @@
 - `c/`：使用 C ABI 的 C++ 示例，以及独立的 Linux EtherCAT 示例
 - `python/revo3/`：Python Revo3 示例
 - `python/gui/`：包含 Revo3 控制面板和 Mock 模式的 PySide GUI
-- [`python/revo3_fingertip/`](python/revo3_fingertip/README.md) 提供 UV2、UV4、UV5 独立视触觉指尖的 SDK 2.3.2 下载和 Python 示例（Windows 和 Linux）
+- [`python/revo3_fingertip/`](python/revo3_fingertip/README.zh.md) 提供 UV2、UV4、UV5 独立视触觉指尖的 SDK 2.3.2 下载和 Python 示例（Windows 和 Linux）
 
 安装、集成指南以及 Python 和 C/C++ API 参考见 [Revo 3 SDK 文档](https://app.brainco.cn/docs/revo3/)。硬件寄存器和运输层详细信息见 [Revo 3 通信协议](https://www.brainco-hz.com/docs/revolimb-hand/revo3/protocol.html)。
 

@@ -101,4 +101,4 @@ SDK 会在 Windows 和 Linux 上请求低延迟串口行为。如果 USB 串口�
 
 使用 Windows Modbus 连接时，GUI 根据 USB 厂商 ID `0x0403` 或串口的厂商和产品信息识别 FTDI 适配器。如果不低于 `60 Hz` 的自适应目标在评估窗口内持续低于目标的 70%，GUI 会在状态栏和应用日志中提示一次，建议检查 **设备管理器 > 端口 > 端口设置 > 高级 > Latency Timer**。GUI 不会修改驱动设置，也不会将 Latency Timer 判定为已经确认的根因；传输和设备限制可能产生相同现象。
 
-如需采集和可视化 UV2、UV4、UV5 独立视触觉指尖的数据，请使用[独立指尖 SDK 和示例](../revo3_fingertip/README.md)。
+如需采集和可视化 UV2、UV4、UV5 独立视触觉指尖的数据，请使用[独立指尖 SDK 和示例](../revo3_fingertip/README.zh.md)。
