@@ -41,7 +41,7 @@ python -m pip install './python[gui]'
 python python/gui/main.py
 ```
 
-UV2、UV4、UV5 独立视触觉指尖请使用[指尖 SDK 下载和示例](revo3_fingertip/README.zh.md)。
+独立视触觉指尖（W5：UV1/UV3/UV6；W6：UV2/UV4/UV5）请使用[指尖 SDK 下载和示例](revo3_fingertip/README.zh.md)。
 
 ## 单次控制
 

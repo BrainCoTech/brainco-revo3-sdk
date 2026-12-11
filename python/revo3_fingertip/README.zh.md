@@ -1,116 +1,55 @@
-# Revo 3 指尖视触觉 SDK 2.3.2
+# Revo 3 指尖视触觉 SDK
 
 [English](README.md) | [简体中文](README.zh.md)
 
-适用于配套交付此指尖模组的 Revo 3 UV2、UV4、UV5。对应的左右手版本代号为 UVL2／UVR2、UVL4／UVR4、UVL5／UVR5。请以设备交付清单确认实际安装的指尖模组。
+本目录作为 Revo 3 独立视触觉指尖的统一入口。请以设备交付清单确认实际安装的指尖模组。
 
-本目录提供独立指尖的采集、标定和图像解算示例，使用下文的指尖 SDK 2.3.2。整手控制和主链路数据读取见同仓库的 [Revo 3 整机 Python 示例与安装说明](../README.zh-CN.md)，使用整机 SDK。
+整手控制和主链路数据读取见同仓库的 [Revo 3 整机 Python 示例与安装说明](../README.zh-CN.md)。
 
-## 下载并安装
+| 指尖方案 | 整手型号 | 左右手代号 | 拓扑代号 | SDK 包与版本 | 使用指南 |
+| --- | --- | --- | --- | --- | --- |
+| **W5**（方案 1） | `UV1`、`UV3`、`UV6` | `UVL1`／`UVR1`、`UVL3`／`UVR3`、`UVL6`／`UVR6` | `V1W5`、`V2W5`、`V0W5` | `bcvts-gel` 1.0.20 | [W5 使用指南](w5/README.zh.md) |
+| **W6**（方案 2） | `UV2`、`UV4`、`UV5` | `UVL2`／`UVR2`、`UVL4`／`UVR4`、`UVL5`／`UVR5` | `V1W6`、`V2W6`、`V0W6` | `bcvts-gel2` 2.3.2 | [W6 使用指南](w6/README.zh.md) |
 
-在本 README 所在目录执行以下命令。用准备安装 SDK 的 **64 位 CPython** 运行下载脚本。脚本会根据系统、架构和 Python 版本选择 wheel，并核对 SHA-256。Linux 要求 glibc 2.31 或更新版本。
+## 统一下载脚本
 
-| 系统 | CPU 架构 | Python 版本 |
-| --- | --- | --- |
-| Windows | x64 | 3.9、3.10、3.12 |
-| Linux | x64 | 3.9、3.10、3.12 |
-| Linux | arm64 | 3.10 |
-
-Linux 可用 Shell 入口。它使用当前环境的 Python，也可用 `PYTHON` 指定目标解释器。
+在 `python/revo3_fingertip/` 目录使用统一下载脚本，按整手型号（`--model`）或方案代号（`--option`）下载／校验对应 wheel：
 
 ```sh
-sh download_revo3_uv2_uv4_uv5_fingertip_sdk.sh
+python download_revo3_fingertip_sdk.py --model UV1   # W5（bcvts-gel 1.0.20）
+python download_revo3_fingertip_sdk.py --model UV2   # W6（bcvts-gel2 2.3.2）
+sh download_revo3_fingertip_sdk.sh --option w6
 ```
 
-Windows PowerShell 可直接运行 Python 脚本。例如，Windows x64、Python 3.10：
+`--list` 列出可用包，`--wheel 文件名` 为目标机器下载指定包，`--option <w5|w6> --all` 下载对应方案的全部平台包。
 
-```text
-python download_revo3_uv2_uv4_uv5_fingertip_sdk.py
-python -m pip install ./wheels/bcvts_gel2-2.3.2-cp310-cp310-win_amd64.whl
-```
+## 按需懒加载入口
 
-运行可视化示例时，安装同一个 wheel 的 `viz` 扩展：
-
-```text
-python -m pip install "./wheels/bcvts_gel2-2.3.2-cp310-cp310-win_amd64.whl[viz]"
-```
-
-下载后按脚本打印的文件名替换命令中的 wheel 路径。`--list` 列出所有包，`--wheel 文件名` 为另一台机器下载指定包，`--all` 下载全部 7 个包。离线安装前请备好目标平台的 wheel 和依赖包。如需运行完整可视化示例，也请备好 `viz` 依赖。
-
-## 运行示例
-
-连接独立指尖传感器，确保当前用户有摄像头访问权限。有多个传感器时，使用 `--serial 序列号` 选择目标设备。开始标定前让指尖接触面保持无载荷。
-
-| 示例 | 作用 | 依赖 |
-| --- | --- | --- |
-| `example_local_basic.py` | 显示校正图像并打印帧率，按 Esc 或小写 q 退出 | 基础 wheel |
-| `example_local.py` | 显示实时图像、深度、标记位移和可用的力数据 | `viz` |
-| `example_solver_basic.py` | 从连接的设备导出临时配置，无载荷标定后轻触指尖，按 Enter 采集并将差分图保存为当前目录的 `diff.png` | 基础 wheel |
-| `example_solver.py` | 将采集的图像送入独立 Solver，实时显示解算结果 | `viz` |
-
-```text
-python examples/example_local_basic.py
-python examples/example_local_basic.py --serial YOUR_SENSOR_SERIAL
-```
-
-基础采集示例打印的 FPS 是取图和界面刷新的循环帧率。力和力矩输出取决于设备配置和对应的标定数据。完整示例在这类输出缺失时仍显示图像。Solver 示例从当前设备导出配置，使用同一个设备的无载荷参考帧进行标定。
-
-## 离线解算已保存的图像
-
-设备连接时，用已标定的 `sensor` 导出运行配置。
+在 Python 中可通过 `revo3_fingertip` 按型号、SKU、拓扑代号、方案或包含 `UVL1`–`UVR6` 的整机序列号按需懒加载，避免强行导入未安装的后端：
 
 ```python
-sensor.exportRuntimeConfig(save_dir="runtime")
+from revo3_fingertip import detect_fingertip_sdk, load_fingertip_sdk
+
+sdk = load_fingertip_sdk("UV2")  # 也支持 "w5"、"UV1"、"V1W5" 或含 UVL1-UVR6 的整机序列号
+
+# 或在已安装的后端中按已连接的指尖传感器序列号自动识别
+option, sdk, sensor_sn = detect_fingertip_sdk()  # 或 detect_fingertip_sdk("YOUR_SENSOR_SN")
 ```
 
-截取同一只指尖的无载荷参考图和待解算图，分别保存为 `reference.png` 和 `frame.png`。将下例中的 `runtime_YOUR_SENSOR_SERIAL` 替换为实际导出的名称。下面使用原始图像解算并打印深度数组的形状和类型，运行时可以断开传感器。
+将对应 wheel 放到 `./wheels` 后，也可以通过 `python/pyproject.toml` 的可选扩展安装：
 
-```python
-import cv2
-from bcvts_gel2 import Sensor
-
-reference = cv2.imread("reference.png")
-frame = cv2.imread("frame.png")
-if reference is None or frame is None:
-    raise OSError("Could not read reference.png or frame.png")
-
-solver = Sensor.createSolver("runtime/runtime_YOUR_SENSOR_SERIAL")
-try:
-    solver.calibrateSensor(raw_image=reference)
-    depth = solver.selectSensorInfo(Sensor.OutputType.Depth, raw_image=frame)
-    print(depth.shape, depth.dtype)
-finally:
-    solver.release()
+```sh
+python -m pip install --find-links ./wheels "..[w5]"      # W5
+python -m pip install --find-links ./wheels "..[w6-viz]"  # W6（含 viz）
 ```
 
-OpenCV 默认以 BGR 格式读取彩色图像。若两张图均已校正，把两处 `raw_image=` 改为 `rectify_image=`。每次调用只传入一种图像。
+若通过 `python/pyproject.toml` 安装了 `revo3-examples` 包，也可使用 `from revo3_examples.revo3_fingertip import load_fingertip_sdk`。
 
-## 常用 API
+## 目录结构
 
-| API | 用途 |
-| --- | --- |
-| `Sensor.scanSerialNumber()` | 扫描设备，返回序列号与摄像头编号的映射 |
-| `Sensor.create(cam_id=serial)` | 按序列号建立连接 |
-| `sensor.calibrateSensor()` | 用当前无载荷状态建立参考 |
-| `sensor.selectSensorInfo(...)` | 读取一帧的所需输出，例如 `Sensor.OutputType.Rectify` 或 `Sensor.OutputType.TimeStamp` |
-| `sensor.exportRuntimeConfig(save_dir=...)` | 为当前设备导出 Solver 运行配置 |
-| `Sensor.createSolver(runtime_path)` | 用导出的配置建立 Solver |
-| `solver.calibrateSensor(rectify_image=reference)` | 用同一设备的无载荷校正图像标定 Solver |
-| `solver.selectSensorInfo(..., rectify_image=frame)` | 解算校正图像；原始图像使用 `raw_image` 参数 |
-| `sensor.release()`、`solver.release()` | 释放资源；建议在 `finally` 中执行 |
-
-## 常见问题
-
-- 找不到设备时，检查数据线、系统摄像头权限，以及其他程序是否占用设备。
-- Linux 无法打开窗口时，检查桌面环境与 OpenCV 所需的系统运行库。界面示例需要可用的图形会话。
-
-### Windows 出现 `WinError 1114`
-
-该错误表示 DLL 初始化失败。较旧的 Visual C++ 运行库是已知原因之一。
-
-1. 安装或修复微软的 [Visual C++ x64 运行库](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/#latest-supported-v14-redistributable-version)，重启 Python 进程或 IDE 后重试。
-2. 如果在 Conda 中仍报错，在已激活的环境中检查 `$env:CONDA_PREFIX\Library\bin\msvcp140.dll`（PowerShell 路径）。Conda 的旧 DLL 可能优先于系统版本加载。用 Conda 包管理器更新当前环境的 VC++ 运行库，或新建环境并重新安装 SDK。通过包管理器更新可保留运行库文件间的版本一致性。
+- `w5/` — [W5 使用指南](w5/README.zh.md) 与示例（`bcvts-gel` 1.0.20，适用于 `UV1`、`UV3`、`UV6`）
+- `w6/` — [W6 使用指南](w6/README.zh.md) 与示例（`bcvts-gel2` 2.3.2，适用于 `UV2`、`UV4`、`UV5`）
 
 ## 许可证
 
-本目录的下载脚本和示例采用 [MIT 许可证](LICENSE)。脚本下载的 `bcvts_gel2` wheel 适用指尖 SDK 的发布条款。
+本目录的下载脚本和示例采用 [MIT 许可证](LICENSE)。脚本下载的各指尖 wheel 适用其各自的发布条款。

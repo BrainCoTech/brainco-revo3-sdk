@@ -1,116 +1,55 @@
-# Revo 3 Fingertip Vision-Tactile SDK 2.3.2
+# Revo 3 Fingertip Vision-Tactile SDK
 
 [English](README.md) | [简体中文](README.zh.md)
 
-Use this SDK to capture, calibrate, and process images from the independent vision-tactile fingertips shipped with Revo 3 UV2, UV4, and UV5. The left and right hand codes are UVL2/UVR2, UVL4/UVR4, and UVL5/UVR5. Check the delivery list to confirm the installed module.
+This directory is the unified entry point for Revo 3 independent vision-tactile fingertips. Check the delivery list to confirm which fingertip module is installed on your hand.
 
-The examples in this directory use the fingertip SDK 2.3.2. For hand control and main-link data, see the [Revo 3 hand Python examples and installation guide](../README.md) in this repository. Those examples use the hand SDK.
+For hand control and main-link data, see the [Revo 3 hand Python examples and installation guide](../README.md).
 
-## Download and install
+| Fingertip option | Hand models | Left / right SKUs | Topology codes | SDK package | Guide |
+| --- | --- | --- | --- | --- | --- |
+| **W5** (Option 1) | `UV1`, `UV3`, `UV6` | `UVL1`/`UVR1`, `UVL3`/`UVR3`, `UVL6`/`UVR6` | `V1W5`, `V2W5`, `V0W5` | `bcvts-gel` 1.0.20 | [W5 guide](w5/README.md) |
+| **W6** (Option 2) | `UV2`, `UV4`, `UV5` | `UVL2`/`UVR2`, `UVL4`/`UVR4`, `UVL5`/`UVR5` | `V1W6`, `V2W6`, `V0W6` | `bcvts-gel2` 2.3.2 | [W6 guide](w6/README.md) |
 
-Run the commands from this directory using the **64-bit CPython** interpreter in which you will install the SDK. The downloader selects a wheel for the operating system, CPU architecture, and Python version, then verifies its SHA-256. Linux requires glibc 2.31 or later.
+## Unified downloader
 
-| OS | CPU architecture | Python versions |
-| --- | --- | --- |
-| Windows | x64 | 3.9, 3.10, 3.12 |
-| Linux | x64 | 3.9, 3.10, 3.12 |
-| Linux | arm64 | 3.10 |
-
-On Linux, use the shell wrapper. Set `PYTHON` to select a specific interpreter.
+Use the unified downloader from this directory (`python/revo3_fingertip/`) to fetch or verify wheels by hand model (`--model`) or option (`--option`):
 
 ```sh
-sh download_revo3_uv2_uv4_uv5_fingertip_sdk.sh
+python download_revo3_fingertip_sdk.py --model UV1   # W5 (bcvts-gel 1.0.20)
+python download_revo3_fingertip_sdk.py --model UV2   # W6 (bcvts-gel2 2.3.2)
+sh download_revo3_fingertip_sdk.sh --option w6
 ```
 
-On Windows x64 with Python 3.10, run these commands in PowerShell.
+Use `--list` to list available wheels, `--wheel FILENAME` to download for another platform, or `--all` with `--option` to fetch every wheel for that option.
 
-```powershell
-python download_revo3_uv2_uv4_uv5_fingertip_sdk.py
-python -m pip install ./wheels/bcvts_gel2-2.3.2-cp310-cp310-win_amd64.whl
-```
+## Lazy Python entry point
 
-For the full visualization examples, install the `viz` extra from the same wheel.
-
-```powershell
-python -m pip install "./wheels/bcvts_gel2-2.3.2-cp310-cp310-win_amd64.whl[viz]"
-```
-
-Use the wheel filename printed by the downloader in the install command. Use `--list` to list all seven wheels, `--wheel FILENAME` to download for a different machine, or `--all` to download every wheel. For an offline target, prepare the matching wheel and its dependencies in advance, including the `viz` dependencies if needed.
-
-## Run the examples
-
-Connect a fingertip sensor and check that your account has camera access. If several sensors are connected, use `--serial` with the fingertip sensor's serial number. Keep the contact surface unloaded during calibration.
-
-| Example | What it does | Dependency |
-| --- | --- | --- |
-| `example_local_basic.py` | Displays rectified images and prints the loop frame rate. Press Esc or lowercase q to exit. | Base wheel |
-| `example_local.py` | Displays live images, depth, marker displacement, and available force data. | `viz` |
-| `example_solver_basic.py` | Exports a temporary configuration and calibrates with no load. After lightly contacting the fingertip, press Enter to save a difference image as `diff.png` in the current directory. | Base wheel |
-| `example_solver.py` | Feeds captured frames to a separate Solver and displays its live output. | `viz` |
-
-```text
-python examples/example_local_basic.py
-python examples/example_local_basic.py --serial YOUR_SENSOR_SERIAL
-```
-
-The basic capture example reports the combined capture and display loop FPS. Force and torque depend on the device configuration and calibration data. The full examples continue displaying images when those outputs are absent. The Solver examples use an unloaded reference frame from the device whose configuration they export.
-
-## Process saved images offline
-
-While the device is connected, export the runtime configuration from the calibrated `sensor`.
+`revo3_fingertip` resolves a hand model, SKU, topology code, option, or a hand serial number containing `UVL1`–`UVR6`, and lazily imports only the installed fingertip SDK:
 
 ```python
-sensor.exportRuntimeConfig(save_dir="runtime")
+from revo3_fingertip import detect_fingertip_sdk, load_fingertip_sdk
+
+sdk = load_fingertip_sdk("UV2")  # also accepts "w5", "UV1", "V1W5", or a hand SN containing UVL1-UVR6
+
+# Or scan connected sensors across installed backends by fingertip sensor SN
+option, sdk, sensor_sn = detect_fingertip_sdk()  # or detect_fingertip_sdk("YOUR_SENSOR_SN")
 ```
 
-Save an unloaded reference and a frame to process from the same fingertip as `reference.png` and `frame.png`. Replace `runtime_YOUR_SENSOR_SERIAL` with the exported name. The following example processes raw images and prints the depth array's shape and type. You can disconnect the sensor before running it.
+You can also install via optional extras in `python/pyproject.toml` once the target wheel is in `./wheels`:
 
-```python
-import cv2
-from bcvts_gel2 import Sensor
-
-reference = cv2.imread("reference.png")
-frame = cv2.imread("frame.png")
-if reference is None or frame is None:
-    raise OSError("Could not read reference.png or frame.png")
-
-solver = Sensor.createSolver("runtime/runtime_YOUR_SENSOR_SERIAL")
-try:
-    solver.calibrateSensor(raw_image=reference)
-    depth = solver.selectSensorInfo(Sensor.OutputType.Depth, raw_image=frame)
-    print(depth.shape, depth.dtype)
-finally:
-    solver.release()
+```sh
+python -m pip install --find-links ./wheels "..[w5]"      # W5
+python -m pip install --find-links ./wheels "..[w6-viz]"  # W6 with viz
 ```
 
-OpenCV loads color images as BGR by default. If both images are already rectified, change both `raw_image=` arguments to `rectify_image=`. Pass one image per call.
+When installed as part of the `revo3-examples` package (`python/pyproject.toml`), import from `revo3_examples.revo3_fingertip`.
 
-## Common APIs
+## Directory layout
 
-| API | Purpose |
-| --- | --- |
-| `Sensor.scanSerialNumber()` | Map sensor serial numbers to camera IDs. |
-| `Sensor.create(cam_id=serial)` | Connect to a sensor by serial number. |
-| `sensor.calibrateSensor()` | Use the current unloaded state as the reference. |
-| `sensor.selectSensorInfo(...)` | Read selected outputs from one frame, such as `Sensor.OutputType.Rectify` or `Sensor.OutputType.TimeStamp`. |
-| `sensor.exportRuntimeConfig(save_dir=...)` | Export the device's Solver configuration. |
-| `Sensor.createSolver(runtime_path)` | Create a Solver from the exported configuration. |
-| `solver.calibrateSensor(rectify_image=reference)` | Calibrate the Solver with an unloaded rectified image from the same device. |
-| `solver.selectSensorInfo(..., rectify_image=frame)` | Process a rectified frame. Pass a raw frame via `raw_image`. |
-| `sensor.release()`, `solver.release()` | Release resources in a `finally` block. |
-
-## Troubleshooting
-
-- If the camera is missing, check the data cable, camera permissions, and whether another application is using the sensor.
-- If a window fails to open on Linux, check that a graphical session and the system libraries required by OpenCV are available.
-
-### `WinError 1114` on Windows
-
-This error indicates a DLL initialization failure. An older Visual C++ runtime is one known cause.
-
-1. Install or repair the Microsoft [Visual C++ x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/#latest-supported-v14-redistributable-version), restart Python or your IDE, and try again.
-2. If the error persists in Conda, check `$env:CONDA_PREFIX\Library\bin\msvcp140.dll` in PowerShell with your environment activated. An older DLL from Conda can load ahead of the system copy. Use Conda to update the environment's Visual C++ runtime, or create a fresh environment and reinstall the SDK. Keep the runtime files together by updating through the package manager.
+- `w5/` — [W5 guide](w5/README.md) and examples (`bcvts-gel` 1.0.20 for `UV1`, `UV3`, `UV6`)
+- `w6/` — [W6 guide](w6/README.md) and examples (`bcvts-gel2` 2.3.2 for `UV2`, `UV4`, `UV5`)
 
 ## License
 
-The download scripts and examples in this directory use the [MIT license](LICENSE). The downloaded `bcvts_gel2` wheel is subject to the fingertip SDK's distribution terms.
+The download scripts and examples in this directory use the [MIT license](LICENSE). Each downloaded fingertip wheel is subject to its own distribution terms.

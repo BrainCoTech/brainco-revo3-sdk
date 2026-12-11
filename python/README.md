@@ -46,7 +46,7 @@ python -m pip install './python[gui]'
 python python/gui/main.py
 ```
 
-For independent UV2, UV4, and UV5 vision-tactile fingertips, use the
+For independent vision-tactile fingertips (W5: UV1/UV3/UV6; W6: UV2/UV4/UV5), use the
 [fingertip SDK downloads and examples](revo3_fingertip/README.md).
 
 SDK 2.1.2 adds `revo3/discrete_control.py` for one position, current, or MIT command
