@@ -53,6 +53,23 @@ python examples/example_read_image.py --sn YOUR_SENSOR_SN
 python examples/example_collect_data.py --sn YOUR_SENSOR_SN --force-model-path ./models/force/YOUR_SENSOR_SN/YOUR_SENSOR_SN.onnx.enc
 ```
 
+## Download force-estimation models (optional)
+
+6D force estimation requires per-sensor calibration weights. Use the credentials delivered separately with your hardware via environment variables and run `download_w5_force_model.py` from `python/revo3_fingertip/w5/`:
+
+```sh
+export REVO3_W5_COS_SECRET_ID="..."
+export REVO3_W5_COS_SECRET_KEY="..."
+export REVO3_W5_COS_REGION="..."
+export REVO3_W5_COS_BUCKET="..."
+export REVO3_W5_COS_FOLDER="..."  # optional
+
+python download_w5_force_model.py                      # auto-scan connected W5 sensors
+python download_w5_force_model.py --sn YOUR_SENSOR_SN  # or specify SN(s) explicitly
+```
+
+Downloaded files are saved under `./models/force/<SN>/`.
+
 ## Lazy import via `revo3_fingertip`
 
 If you want a unified Python entry point that loads the matching SDK only when needed:

@@ -53,6 +53,23 @@ python examples/example_read_image.py --sn YOUR_SENSOR_SN
 python examples/example_collect_data.py --sn YOUR_SENSOR_SN --force-model-path ./models/force/YOUR_SENSOR_SN/YOUR_SENSOR_SN.onnx.enc
 ```
 
+## 下载六维力模型权重（可选）
+
+使用六维力输出需要为每颗传感器准备对应的标定权重。请使用随设备单独提供的 COS 凭证设置环境变量，并在 `python/revo3_fingertip/w5/` 目录运行 `download_w5_force_model.py`：
+
+```sh
+export REVO3_W5_COS_SECRET_ID="..."
+export REVO3_W5_COS_SECRET_KEY="..."
+export REVO3_W5_COS_REGION="..."
+export REVO3_W5_COS_BUCKET="..."
+export REVO3_W5_COS_FOLDER="..."  # 可选
+
+python download_w5_force_model.py                      # 自动扫描已连接的 W5 传感器
+python download_w5_force_model.py --sn YOUR_SENSOR_SN  # 或显式指定传感器 SN
+```
+
+下载结果保存在 `./models/force/<SN>/` 目录下。
+
 ## 通过 `revo3_fingertip` 按需懒加载
 
 如果需要统一入口按型号或方案按需加载 SDK：
