@@ -13,4 +13,5 @@ else
     exit 1
 fi
 
-exec "$interpreter" "$script_dir/download_revo3_uv2_uv4_uv5_fingertip_sdk.py" "$@"
+export PYTHONPATH="${script_dir}/..${PYTHONPATH:+:${PYTHONPATH}}"
+exec "$interpreter" "$script_dir/download_revo3_fingertip_sdk.py" "$@"

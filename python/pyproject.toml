@@ -21,12 +21,21 @@ gui = [
     "pyqtgraph>=0.13.0",
     "qasync>=0.24.0",
 ]
+w5 = [
+    "bcvts-gel==1.0.20",
+]
+w6 = [
+    "bcvts-gel2==2.3.2",
+]
+w6-viz = [
+    "bcvts-gel2[viz]==2.3.2",
+]
 
 [project.scripts]
 revo3-gui = "revo3_examples.gui.main:main"
 
 [tool.setuptools]
-packages = ["revo3_examples", "revo3_examples.gui", "revo3_examples.revo3"]
+packages = ["revo3_examples", "revo3_examples.gui", "revo3_examples.revo3", "revo3_examples.revo3_fingertip"]
 package-dir = {revo3_examples = "."}
 
 [tool.uv]

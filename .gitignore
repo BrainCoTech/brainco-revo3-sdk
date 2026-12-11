@@ -32,7 +32,7 @@ ENV/
 python/vts/
 *.whl
 /python/revo3_fingertip/wheels/
-/python/revo3_fingertip/diff.png
+/python/revo3_fingertip/**/diff.png
 
 # Python lock files
 uv.lock
