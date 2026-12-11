@@ -41,7 +41,7 @@ python -m pip install './python[gui]'
 python python/gui/main.py
 ```
 
-独立的视触觉数据通道及其平台专用运行时不属于本 SDK 示例包。
+UV2、UV4、UV5 独立视触觉指尖请使用[指尖 SDK 下载和示例](revo3_fingertip/README.md)。
 
 ## 单次控制
 

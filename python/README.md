@@ -46,8 +46,8 @@ python -m pip install './python[gui]'
 python python/gui/main.py
 ```
 
-Independent vision-tactile data channels and their platform-specific runtimes
-are outside this SDK example package.
+For independent UV2, UV4, and UV5 vision-tactile fingertips, use the
+[fingertip SDK downloads and examples](revo3_fingertip/README.md).
 
 SDK 2.1.2 adds `revo3/discrete_control.py` for one position, current, or MIT command
 without a Servo session. It defaults to read-only; `--run` explicitly enables writes.

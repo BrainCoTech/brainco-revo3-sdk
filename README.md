@@ -9,6 +9,7 @@ This repository provides example applications and integration code demonstrating
 - `c/` - C++ examples using the C ABI, plus a standalone Linux EtherCAT example
 - `python/revo3/` - Python Revo3 demos
 - `python/gui/` - PySide GUI with Revo3 panels and mock mode
+- [`python/revo3_fingertip/`](python/revo3_fingertip/README.md) - SDK 2.3.2 downloads and Python examples for independent UV2, UV4, and UV5 vision-tactile fingertips (Windows and Linux)
 
 For installation, integration guidance, and the Python and C/C++ API reference,
 see the [Revo 3 SDK documentation](https://app.brainco.cn/docs/revo3/).

@@ -110,5 +110,5 @@ The SDK requests low-latency serial behavior on Windows and Linux. When the USB 
 
 On Windows Modbus connections, the GUI identifies FTDI adapters from USB vendor ID `0x0403` or the serial-port manufacturer and product metadata. If an adaptive target of at least `60 Hz` remains below 70% of its target for the evaluation window, the GUI writes a one-time warning to the status bar and application log. The warning recommends checking **Device Manager > Ports > Port Settings > Advanced > Latency Timer**. It does not change the driver setting and does not identify the latency timer as the confirmed cause; transport and device limits can produce the same symptom.
 
-Independent vision-tactile sensor channels, dedicated runtimes, force models,
-and visualization tools are not part of the public Revo3 SDK examples.
+Use the [standalone fingertip SDK and examples](../revo3_fingertip/README.md)
+to capture and visualize data from independent UV2, UV4, and UV5 vision-tactile fingertips.
