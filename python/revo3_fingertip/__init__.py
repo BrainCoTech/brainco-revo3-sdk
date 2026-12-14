@@ -58,8 +58,6 @@ __all__ = [
     "get_fingertip_spec",
     "load_fingertip_sdk",
     "resolve_fingertip_option",
-    "w5",
-    "w6",
 ]
 
 
@@ -144,10 +142,3 @@ def detect_fingertip_sdk(sensor_sn: str | None = None) -> tuple[str, ModuleType,
             f"Multiple fingertip sensors matched ({summary}). Pass an explicit sensor_sn or option."
         )
     return matches[0]
-
-
-def __getattr__(name: str) -> ModuleType:
-    """Support lazy attribute imports such as `from revo3_fingertip import w5, w6`."""
-    if name in FINGERTIP_SPECS:
-        return load_fingertip_sdk(name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

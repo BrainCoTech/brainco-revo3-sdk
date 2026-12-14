@@ -29,7 +29,7 @@ python download_revo3_fingertip_sdk.py --model UV2
 python -m pip install ./wheels/bcvts_gel2-2.3.2-cp310-cp310-win_amd64.whl
 ```
 
-For the full visualization examples, install the `viz` extra from the same wheel (or run `python -m pip install --find-links ./wheels "..[w6-viz]"` from `python/revo3_fingertip/`).
+For the full visualization examples, install the `viz` extra from the same wheel (or, with Python 3.10 or later, run `python -m pip install --find-links ./wheels "..[w6-viz]"` from `python/revo3_fingertip/`).
 
 ```powershell
 python -m pip install "./wheels/bcvts_gel2-2.3.2-cp310-cp310-win_amd64.whl[viz]"
@@ -57,12 +57,12 @@ python examples/example_local_basic.py --serial YOUR_SENSOR_SERIAL
 
 The basic capture example reports the combined capture and display loop FPS. Force and torque depend on the device configuration and calibration data. The full examples continue displaying images when those outputs are absent. The Solver examples use an unloaded reference frame from the device whose configuration they export.
 
-## Lazy import via `revo3_fingertip`
+## Lazy import with `revo3-examples`
 
-If you want a unified Python entry point that loads the matching SDK only when needed:
+With Python 3.10 or later, install the `w6-viz` extra as described above, or use `python -m pip install --find-links ./wheels "..[w6]"` from `python/revo3_fingertip/` for the base wheel and loader.
 
 ```python
-from revo3_fingertip import load_fingertip_sdk
+from revo3_examples.revo3_fingertip import load_fingertip_sdk
 
 sdk = load_fingertip_sdk("UV2")  # also accepts "w6", "UVL4", "UVR5", "V0W6", etc.
 print(sdk.Sensor.scanSerialNumber())

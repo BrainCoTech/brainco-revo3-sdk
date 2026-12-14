@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import argparse
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import re
 import sys
 
 _PYTHON_ROOT = Path(__file__).resolve().parents[2]
@@ -13,6 +14,9 @@ if str(_PYTHON_ROOT) not in sys.path:
     sys.path.insert(0, str(_PYTHON_ROOT))
 
 from revo3_fingertip import load_fingertip_sdk
+
+_SERIAL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_PATH_COMPONENT_PATTERN = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*")
 
 
 def _require_env_or_arg(value: str | None, env_name: str, label: str) -> str:
@@ -43,6 +47,12 @@ def _download_sn_folder(
     sn: str,
     output_dir: Path,
 ) -> list[Path]:
+    if not _SERIAL_PATTERN.fullmatch(sn) or PureWindowsPath(sn).is_reserved():
+        raise ValueError(f"Invalid sensor serial number: {sn!r}")
+    sensor_dir = output_dir.resolve() / sn
+    if sensor_dir.is_symlink():
+        raise ValueError(f"Sensor output directory is a symbolic link: {sensor_dir}")
+
     prefix_parts = [part for part in (folder.strip("/"), sn) if part]
     prefix = "/".join(prefix_parts) + "/"
     downloaded: list[Path] = []
@@ -55,8 +65,19 @@ def _download_sn_folder(
             key = entry.get("Key", "")
             if not key or key.endswith("/"):
                 continue
-            rel = key[len(prefix):] if key.startswith(prefix) else Path(key).name
-            target = output_dir / sn / rel
+            if not key.startswith(prefix):
+                raise ValueError(f"Unexpected object outside sensor prefix: {key!r}")
+            parts = key[len(prefix):].split("/")
+            if any(
+                not _PATH_COMPONENT_PATTERN.fullmatch(part)
+                or part.endswith(".")
+                or PureWindowsPath(part).is_reserved()
+                for part in parts
+            ):
+                raise ValueError(f"Invalid model object path: {key!r}")
+            target = sensor_dir.joinpath(*parts)
+            if target.resolve() != target:
+                raise ValueError(f"Model output path resolves through a link: {target}")
             target.parent.mkdir(parents=True, exist_ok=True)
             client.download_file(Bucket=bucket, Key=key, DestFilePath=str(target))
             downloaded.append(target)

@@ -29,7 +29,7 @@ python download_revo3_fingertip_sdk.py --model UV2
 python -m pip install ./wheels/bcvts_gel2-2.3.2-cp310-cp310-win_amd64.whl
 ```
 
-运行可视化示例时，安装同一个 wheel 的 `viz` 扩展（或在 `python/revo3_fingertip/` 执行 `python -m pip install --find-links ./wheels "..[w6-viz]"`）：
+运行可视化示例时，安装同一个 wheel 的 `viz` 扩展（使用 Python 3.10 或更高版本时，也可在 `python/revo3_fingertip/` 执行 `python -m pip install --find-links ./wheels "..[w6-viz]"`）：
 
 ```text
 python -m pip install "./wheels/bcvts_gel2-2.3.2-cp310-cp310-win_amd64.whl[viz]"
@@ -57,12 +57,12 @@ python examples/example_local_basic.py --serial YOUR_SENSOR_SERIAL
 
 基础采集示例打印的 FPS 是取图和界面刷新的循环帧率。力和力矩输出取决于设备配置和对应的标定数据。完整示例在这类输出缺失时仍显示图像。Solver 示例从当前设备导出配置，使用同一个设备的无载荷参考帧进行标定。
 
-## 通过 `revo3_fingertip` 按需懒加载
+## 通过 `revo3-examples` 按需加载
 
-如果需要统一入口按型号或方案按需加载 SDK：
+使用 Python 3.10 或更高版本安装上文的 `w6-viz` 可选扩展后，即可使用加载入口。只需基础 wheel 和加载入口时，在 `python/revo3_fingertip/` 执行 `python -m pip install --find-links ./wheels "..[w6]"`。
 
 ```python
-from revo3_fingertip import load_fingertip_sdk
+from revo3_examples.revo3_fingertip import load_fingertip_sdk
 
 sdk = load_fingertip_sdk("UV2")  # 也支持 "w6"、"UVL4"、"UVR5"、"V0W6" 等
 print(sdk.Sensor.scanSerialNumber())

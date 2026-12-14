@@ -27,7 +27,7 @@ python download_revo3_fingertip_sdk.py --model UV1
 python -m pip install ./wheels/bcvts_gel-1.0.20-0e701-py3-none-linux_x86_64.whl
 ```
 
-You can also install via the `w5` optional extra in `python/pyproject.toml` once the wheel is in `./wheels`:
+With Python 3.10 or later, you can install the `w5` extra once the wheel is in `./wheels`.
 
 ```sh
 python -m pip install --find-links ./wheels "..[w5]"
@@ -70,12 +70,12 @@ python download_w5_force_model.py --sn YOUR_SENSOR_SN  # or specify SN(s) explic
 
 Downloaded files are saved under `./models/force/<SN>/`.
 
-## Lazy import via `revo3_fingertip`
+## Lazy import with `revo3-examples`
 
-If you want a unified Python entry point that loads the matching SDK only when needed:
+Install the `w5` extra above with Python 3.10 or later to use the loader.
 
 ```python
-from revo3_fingertip import load_fingertip_sdk
+from revo3_examples.revo3_fingertip import load_fingertip_sdk
 
 sdk = load_fingertip_sdk("UV1")  # also accepts "w5", "UVL1", "UVR3", "V0W5", etc.
 finder = sdk.VTSDeviceFinder()

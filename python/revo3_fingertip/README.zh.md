@@ -25,25 +25,23 @@ sh download_revo3_fingertip_sdk.sh --option w6
 
 ## 按需懒加载入口
 
-在 Python 中可通过 `revo3_fingertip` 按型号、SKU、拓扑代号、方案或包含 `UVL1`–`UVR6` 的整机序列号按需懒加载，避免强行导入未安装的后端：
+加载入口由 `revo3-examples` 提供，需要 Python 3.10 或更高版本。使用 Python 3.9 时，请按 W5 或 W6 指南直接安装指尖 wheel 并运行示例。
 
-```python
-from revo3_fingertip import detect_fingertip_sdk, load_fingertip_sdk
-
-sdk = load_fingertip_sdk("UV2")  # 也支持 "w5"、"UV1"、"V1W5" 或含 UVL1-UVR6 的整机序列号
-
-# 或在已安装的后端中按已连接的指尖传感器序列号自动识别
-option, sdk, sensor_sn = detect_fingertip_sdk()  # 或 detect_fingertip_sdk("YOUR_SENSOR_SN")
-```
-
-将对应 wheel 放到 `./wheels` 后，也可以通过 `python/pyproject.toml` 的可选扩展安装：
+在 `python/revo3_fingertip/` 目录下，将对应 wheel 放入 `./wheels`，再安装所需的可选扩展。
 
 ```sh
 python -m pip install --find-links ./wheels "..[w5]"      # W5
 python -m pip install --find-links ./wheels "..[w6-viz]"  # W6（含 viz）
 ```
 
-若通过 `python/pyproject.toml` 安装了 `revo3-examples` 包，也可使用 `from revo3_examples.revo3_fingertip import load_fingertip_sdk`。
+```python
+from revo3_examples.revo3_fingertip import detect_fingertip_sdk, load_fingertip_sdk
+
+sdk = load_fingertip_sdk("UV2")  # 也支持 "w5"、"UV1"、"V1W5" 或含 UVL1-UVR6 的整机序列号
+
+# 或在已安装的后端中按已连接的指尖传感器序列号自动识别
+option, sdk, sensor_sn = detect_fingertip_sdk()  # 或 detect_fingertip_sdk("YOUR_SENSOR_SN")
+```
 
 ## 目录结构
 

@@ -25,25 +25,23 @@ Use `--list` to list available wheels, `--wheel FILENAME` to download for anothe
 
 ## Lazy Python entry point
 
-`revo3_fingertip` resolves a hand model, SKU, topology code, option, or a hand serial number containing `UVL1`–`UVR6`, and lazily imports only the installed fingertip SDK:
+The loader is part of `revo3-examples` and requires Python 3.10 or later. On Python 3.9, install the fingertip wheel directly and follow the W5 or W6 guide.
 
-```python
-from revo3_fingertip import detect_fingertip_sdk, load_fingertip_sdk
-
-sdk = load_fingertip_sdk("UV2")  # also accepts "w5", "UV1", "V1W5", or a hand SN containing UVL1-UVR6
-
-# Or scan connected sensors across installed backends by fingertip sensor SN
-option, sdk, sensor_sn = detect_fingertip_sdk()  # or detect_fingertip_sdk("YOUR_SENSOR_SN")
-```
-
-You can also install via optional extras in `python/pyproject.toml` once the target wheel is in `./wheels`:
+From `python/revo3_fingertip/`, put the matching wheel in `./wheels` and install the corresponding extra.
 
 ```sh
 python -m pip install --find-links ./wheels "..[w5]"      # W5
 python -m pip install --find-links ./wheels "..[w6-viz]"  # W6 with viz
 ```
 
-When installed as part of the `revo3-examples` package (`python/pyproject.toml`), import from `revo3_examples.revo3_fingertip`.
+```python
+from revo3_examples.revo3_fingertip import detect_fingertip_sdk, load_fingertip_sdk
+
+sdk = load_fingertip_sdk("UV2")  # also accepts "w5", "UV1", "V1W5", or a hand SN containing UVL1-UVR6
+
+# Or scan connected sensors across installed backends by fingertip sensor SN
+option, sdk, sensor_sn = detect_fingertip_sdk()  # or detect_fingertip_sdk("YOUR_SENSOR_SN")
+```
 
 ## Directory layout
 
