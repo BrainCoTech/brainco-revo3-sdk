@@ -775,9 +775,6 @@ class GuiHandAdapter:
         cfg = await self._config()
         return list(zip(cfg.joint_min_position_deg, cfg.joint_max_position_deg))
 
-    async def set_joint_position_limits(self, _slave_id, joint, minimum, maximum):
-        return await self.hand.config.set_joint_position_limits(joint, minimum, maximum)
-
     async def get_all_joint_speed_limits(self, _slave_id=None):
         cfg = await self._config()
         return list(zip(cfg.joint_min_speed_rpm, cfg.joint_max_speed_rpm))

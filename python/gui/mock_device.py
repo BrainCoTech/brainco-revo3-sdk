@@ -300,9 +300,6 @@ class MockHand:
     async def get_all_joint_position_limits(self, _slave_id):
         return list(self.joint_position_limits)
 
-    async def set_joint_position_limits(self, _slave_id, motor_id, min_value, max_value):
-        self.joint_position_limits[int(motor_id)] = (min_value, max_value)
-
     async def get_all_joint_speed_limits(self, _slave_id):
         return list(self.joint_speed_limits)
 

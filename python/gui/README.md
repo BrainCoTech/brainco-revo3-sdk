@@ -1,7 +1,8 @@
 # BC Revo3 SDK GUI
 
 This GUI provides Revo3 Manager/Hand workflows for device control, telemetry,
-touch, diagnostics, and maintenance.
+touch, diagnostics, and maintenance. Joint Configuration shows device-reported
+minimum and maximum positions in degrees as read-only values.
 
 Panels:
 

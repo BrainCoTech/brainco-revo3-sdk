@@ -22,21 +22,10 @@ MODE_POS_LIMITS = 2
 MODE_SPEED_LIMITS = 3
 
 PARAM_DEF = {
-    MODE_POS_LIMITS: (tr("position_limits"), -30.0, 130.0, "°"),
+    MODE_POS_LIMITS: (tr("position_limits"), -327.68, 327.67, "°"),
     MODE_SPEED_LIMITS: (tr("speed_limits"), 0.0, 110.0, "rpm"),
     MODE_JOINT_PROTECT: (tr("joint_protect_current"), 0.0, 2000.0, "mA"),
 }
-
-# Existing editor bounds for writing position-limit configuration.
-FINGER_ABD_EDIT_BOUNDS = ((-30, 10), (-25, 20), (-20, 25), (-10, 30))
-FINGER_FLEX_EDIT_BOUNDS = ((-5, 90), (-10, 90), (-20, 90))
-THUMB_EDIT_BOUNDS = ((0, 75), (-10, 90), (-20, 90), (0, 110), (0, 105))
-
-def _position_limit_edit_bounds(joint):
-    if joint >= 16:
-        return THUMB_EDIT_BOUNDS[joint - 16]
-    finger, axis = divmod(joint, 4)
-    return FINGER_FLEX_EDIT_BOUNDS[axis - 1] if axis else FINGER_ABD_EDIT_BOUNDS[finger]
 
 class QRangeSlider(QWidget):
     rangeChanged = Signal(float, float)
@@ -201,18 +190,17 @@ class ConfigSlider(QWidget):
         self.current_mode = mode_id
         _, min_val, max_val, suffix = PARAM_DEF[mode_id]
 
-        if mode_id == MODE_POS_LIMITS:
-            min_val, max_val = _position_limit_edit_bounds(self.motor_id)
-
+        position_limits = mode_id == MODE_POS_LIMITS
         self.single_slider.setRange(int(min_val * self._slider_scale), int(max_val * self._slider_scale))
         self.range_slider.setRange(min_val, max_val)
+        self.range_slider.setEnabled(not position_limits)
 
         for sp in [self.spin_min, self.spin_max]:
             sp.blockSignals(True)
+            sp.setDecimals(2 if position_limits else 0)
             sp.setRange(min_val, max_val)
+            sp.setReadOnly(position_limits)
             sp.setSuffix(f" {suffix}")
-            decimals = 1 if mode_id == MODE_POS_LIMITS else 0
-            sp.setDecimals(decimals)
             sp.setSingleStep(100.0 if mode_id == MODE_JOINT_PROTECT else 1.0)
             sp.blockSignals(False)
 
@@ -343,8 +331,6 @@ class ConfigFingerGroup(QGroupBox):
 
 class Revo3MotorConfigPanel(QWidget):
     """Separate panel to configure Revo3 motor protection & limits"""
-    position_limits_write_started = Signal(object, int)
-    position_limits_write_finished = Signal(object, int)
 
     def __init__(self):
         super().__init__()
@@ -634,19 +620,6 @@ class Revo3MotorConfigPanel(QWidget):
 
         if mode == MODE_JOINT_PROTECT:
             run_async(lambda: self.device.set_joint_protect_current(self.slave_id, motor_id, val))
-        elif mode == MODE_POS_LIMITS:
-            device, slave_id = self.device, self.slave_id
-            self.position_limits_write_started.emit(device, slave_id)
-
-            async def write_position_limits():
-                try:
-                    await device.set_joint_position_limits(slave_id, motor_id, sister_val, val)
-                except Exception:
-                    logger.exception("Failed to write position limits for J%d", motor_id)
-                finally:
-                    self.position_limits_write_finished.emit(device, slave_id)
-
-            run_async(write_position_limits)
         elif mode == MODE_SPEED_LIMITS:
             run_async(lambda: self.device.set_joint_speed_limits(
                 self.slave_id, motor_id, int(sister_val), int(val)))
@@ -667,6 +640,7 @@ class Revo3MotorConfigPanel(QWidget):
         if self.shared_data and not self.shared_data.is_running:
             return
 
+        message = ""
         try:
             config = run_async(lambda: device.get_config_snapshot(self.slave_id))
             if config is None:
@@ -683,6 +657,7 @@ class Revo3MotorConfigPanel(QWidget):
                     if joint in self.all_sliders:
                         self.all_sliders[joint].set_value_silently(value)
             elif self.current_mode == MODE_POS_LIMITS:
+                message = tr("position_limits_read_only")
                 min_pos = list(config.joint_min_position_deg)
                 max_pos = list(config.joint_max_position_deg)
                 if len(min_pos) != 21 or len(max_pos) != 21:
@@ -709,4 +684,4 @@ class Revo3MotorConfigPanel(QWidget):
             return
 
         self.consecutive_failures = 0
-        self._set_parameter_state(True)
+        self._set_parameter_state(True, message)
