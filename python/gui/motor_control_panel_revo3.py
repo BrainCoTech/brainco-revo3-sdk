@@ -84,6 +84,7 @@ MOTOR_FAULT_BITS = {
     8: "Stall",
 }
 MOTOR_NON_FAULT_STATUS_BITS = {9, 11}
+MOTOR_OVER_TEMPERATURE_FAULT_MASK = 1 << 3
 
 FINGER_STATE_STYLE_OK = "color: white; background-color: #27ae60; border-radius: 3px; font-size: 11px; font-weight: bold; padding: 2px 6px;"
 FINGER_STATE_STYLE_STALL = "color: #1f2933; background-color: #facc15; border-radius: 3px; font-size: 11px; font-weight: bold; padding: 2px 6px;"
@@ -188,6 +189,12 @@ def _format_motor_labels(motor_ids):
 def motor_diag_style(color, text_color="white"):
     return f"color: {text_color}; background-color: {color}; border-radius: 3px; font-size: 9px; padding: 1px;"
 
+def has_motor_over_temperature(errors, joint_count):
+    """Use firmware fault feedback rather than a GUI temperature threshold."""
+    return any(error & MOTOR_OVER_TEMPERATURE_FAULT_MASK
+               for error in (errors or [])[:joint_count])
+
+
 def motor_diag_color_and_text(temp, err_val, collision_active=False, stall_guard_active=False):
     if collision_active:
         return DIAG_COLOR_ERROR, "white", "!", ["Collision"]
@@ -198,10 +205,6 @@ def motor_diag_color_and_text(temp, err_val, collision_active=False, stall_guard
         if "Stall" in err_names:
             return DIAG_COLOR_STALL, "#1f2933", "⚠", err_names
         return DIAG_COLOR_WARN, "white", "⚠", err_names
-    if temp >= 60:
-        return DIAG_COLOR_WARN, "white", f"{int(temp)}°", err_names
-    if temp >= 45:
-        return DIAG_COLOR_WARN, "white", f"{int(temp)}°", err_names
     return DIAG_COLOR_OK, "white", f"{int(temp)}°", err_names
 
 REVO3_FINGER_NAMES = ["Thumb", "Index", "Middle", "Ring", "Pinky"]
@@ -388,6 +391,7 @@ class DeviceInfoPanel(QWidget):
         # Motor status UI
         l_motor = QVBoxLayout()
         self.lbl_temp = QLabel(f"{tr('temp')}: --")
+        self.lbl_temp.setToolTip(tr("drive_temperature_tooltip"))
         self.lbl_errors = QLabel(f"{tr('error_nodes')}: --")
         self.lbl_last_update = QLabel("")
         self.lbl_last_update.setStyleSheet("color: #999; font-size: 10px;")
@@ -441,7 +445,7 @@ class DeviceInfoPanel(QWidget):
         if temps is not None and len(temps) >= 21:
             max_t = max(temps[:21])
             max_i = temps[:21].index(max_t)
-            color = "#e74c3c" if max_t >= 60 else ("#e67e22" if max_t >= 45 else "")
+            color = "#e74c3c" if has_motor_over_temperature(errors, 21) else ""
             self.lbl_temp.setText(f"{tr('temp')}: {int(max_t)}°C {tr('max_temp')} (M{max_i})")
             self.lbl_temp.setStyleSheet(f"color: {color};" if color else "")
         if errors is not None:
@@ -484,6 +488,7 @@ class DeviceInfoPanel(QWidget):
     def update_texts(self):
         self.group_dev.setTitle(tr("device_info"))
         self.group_motor.setTitle(tr("motor_status_info"))
+        self.lbl_temp.setToolTip(tr("drive_temperature_tooltip"))
         self._refresh_static_info_labels()
         # Simplistic approach: if not connected, just reset format, else it updates automatically on next poll
         if "⚠" not in self.lbl_online.text() and "✅" not in self.lbl_online.text():
@@ -811,10 +816,16 @@ class Revo3MotorSlider(QWidget):
             self.diag_label.setStyleSheet(motor_diag_style(color, text_color))
 
             if not real_errs:
-                self.diag_label.setToolTip(f'<span style="font-size:14px;">Temperature: {temp}°C</span>')
+                self.diag_label.setToolTip(
+                    f'<span style="font-size:14px;">{tr("drive_temperature")}: {temp}°C'
+                    f'<br/>{tr("drive_temperature_tooltip")}</span>'
+                )
             else:
                 err_text = ', '.join(real_errs)
-                self.diag_label.setToolTip(f'<span style="font-size:14px;">Temperature: {temp}°C<br/>⚠ {err_text}</span>')
+                self.diag_label.setToolTip(
+                    f'<span style="font-size:14px;">{tr("drive_temperature")}: {temp}°C'
+                    f'<br/>⚠ {err_text}<br/>{tr("drive_temperature_tooltip")}</span>'
+                )
 
     def set_value_silent(self, value):
         self.slider.blockSignals(True)
@@ -1054,10 +1065,16 @@ class MitMotorRow(QWidget):
             self.diag_label.setStyleSheet(motor_diag_style(color, text_color))
 
             if not real_errs:
-                self.diag_label.setToolTip(f'<span style="font-size:14px;">Temperature: {temp}°C</span>')
+                self.diag_label.setToolTip(
+                    f'<span style="font-size:14px;">{tr("drive_temperature")}: {temp}°C'
+                    f'<br/>{tr("drive_temperature_tooltip")}</span>'
+                )
             else:
                 err_text = ', '.join(real_errs)
-                self.diag_label.setToolTip(f'<span style="font-size:14px;">Temperature: {temp}°C<br/>⚠ {err_text}</span>')
+                self.diag_label.setToolTip(
+                    f'<span style="font-size:14px;">{tr("drive_temperature")}: {temp}°C'
+                    f'<br/>⚠ {err_text}<br/>{tr("drive_temperature_tooltip")}</span>'
+                )
 
     def zero_all(self):
         for spin in [self.pos_spin, self.vel_spin, self.cur_spin, self.kp_spin, self.kd_spin]:
@@ -2296,14 +2313,11 @@ class Revo3MotorControlPanel(QWidget):
                 if temps:
                     max_temp = max(temps[:total])
                     max_mid = temps[:total].index(max_temp)
-                    if max_temp >= 60:
-                        temp_str = f"🌡 Max: {int(max_temp)}°C (M{max_mid:02d}) ⚠ Overheat!"
-                    elif max_temp >= 45:
-                        temp_str = f"🌡 Max: {int(max_temp)}°C (M{max_mid:02d}) ⚡Warm"
-                    else:
-                        temp_str = f"🌡 Max: {int(max_temp)}°C (M{max_mid:02d})"
+                    temp_str = f"🌡 {tr('temp')}: {int(max_temp)}°C (M{max_mid:02d})"
                 else:
                     temp_str = "🌡 N/A"
+                if has_motor_over_temperature(errors, total):
+                    temp_str += f" ⚠ {tr('overheat')}"
 
                 # Fault-code summary. Operating-state bits are read from a separate field.
                 if errors:
@@ -2330,8 +2344,8 @@ class Revo3MotorControlPanel(QWidget):
                     issues.append(f"{len(offline_ids)} offline")
                 if errors and err_motors:
                     issues.append(f"{len(err_motors)} err")
-                if temps and max(temps[:total]) >= 60:
-                    issues.append("overheat")
+                if has_motor_over_temperature(errors, total):
+                    issues.append(tr("overheat"))
 
                 if issues:
                     msg = f"FW: {fw} | HW: {hw} | ⚠ {', '.join(issues)}  |  {temp_str}"
