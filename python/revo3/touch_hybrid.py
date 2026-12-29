@@ -1,10 +1,10 @@
-"""Verification script for Revo3 Fingertip Force/Torque + Pressure Array Hybrid Touch sensors.
+"""Verification script for Revo3 UF3 (36 palm points) sensors.
 
 Verifies:
-1. Touch layout configuration: 5 Fingertip Force/Torque fingertips (3D force/torque + 48 pts) + 5 Pressure Array fingerpads (57/52 pts) + 1 Pressure Array palm (36 pts).
+1. Touch layout configuration: 5 Fingertip Force/Torque fingertips (3D force/torque + 48 pts) + 5 Tactile array fingerpads (57/52 pts) + 1 Tactile array palm (36 pts).
 2. Live hybrid touch snapshot reading.
 3. Fingertip Force/Torque 5-fingertip force & torque vector parsing (Fx, Fy, Fz, Tx, Ty, Fn).
-4. Pressure Array 6-module tactile array reading with runtime ADC/mN unit detection.
+4. Tactile array 6-module tactile array reading with runtime ADC/mN unit detection.
 5. Module enable state querying.
 6. Zero / Tare calibration execution and verification.
 7. Legacy read mode switching (PointArray <-> LegacyForceSummary).
@@ -41,7 +41,7 @@ def touch_read_mode(*names: str):
 
 
 def build_force_torque_pressure_array_layout() -> sdk.TouchLayout:
-    """Build canonical Fingertip Force/Torque + Pressure Array hybrid touch layout."""
+    """Build canonical UF3 hybrid touch layout."""
     fingertip_force_torque_signals = [
         sdk.TouchSignal.TouchPoint,
         sdk.TouchSignal.Force3D,
@@ -49,7 +49,7 @@ def build_force_torque_pressure_array_layout() -> sdk.TouchLayout:
         sdk.TouchSignal.ResultantForce,
     ]
     modules = []
-    # 5 Fingertip Force/Torque Fingertips (0..4)
+    # 5 Fingertip Force/Torque Fingertips (IDs 1, 3, 5, 7, 9)
     for i in range(5):
         modules.append(
             sdk.TouchModuleLayout(
@@ -61,21 +61,21 @@ def build_force_torque_pressure_array_layout() -> sdk.TouchLayout:
                 48,
             )
         )
-    # 5 Pressure Array FingerPads (5..9): Thumb (57), Index..Pinky (52)
+    # 5 Tactile array FingerPads (IDs 2, 4, 6, 8, 10): Thumb (57), Index..Pinky (52)
     pressure_array_pad_counts = [57, 52, 52, 52, 52]
     for i, count in enumerate(pressure_array_pad_counts):
         layout_id = "pressure_array_thumb_pad_57" if i == 0 else "pressure_array_finger_pad_52"
         modules.append(
             sdk.TouchModuleLayout(
                 layout_id,
-                    (i + 1) * 2,
+                (i + 1) * 2,
                 sdk.TouchRegion.FingerPad,
                 i,
                 [sdk.TouchSignal.TouchPoint],
                 count,
             )
         )
-    # 1 Pressure Array Palm (10): 36 points
+    # 1 Tactile array Palm (ID 0): 36 points
     modules.append(
         sdk.TouchModuleLayout(
             "pressure_array_palm_36",
@@ -90,7 +90,7 @@ def build_force_torque_pressure_array_layout() -> sdk.TouchLayout:
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Verify Revo3 Fingertip Force/Torque + Pressure Array Hybrid Touch")
+    parser = argparse.ArgumentParser(description="Verify Revo3 UF3 (36 palm points)")
     parser.add_argument("--protocol", choices=["canfd", "modbus", "auto"], default="canfd")
     parser.add_argument("--port", default=None, help="Port name (e.g. brainco:0 or /dev/ttyUSB0)")
     parser.add_argument("--slave-id", type=lambda x: int(x, 0), default=None, help="Slave ID (e.g. 0x7F or 127)")
@@ -115,7 +115,7 @@ async def run(args):
     manager = sdk.Manager()
     try:
         print("=" * 70)
-        print("Revo3 Fingertip Force/Torque + Pressure Array Hybrid Touch Verification")
+        print("Revo3 UF3 (36 palm points) Verification")
         print("=" * 70)
         print(f"Connecting to Revo3 device (protocol={args.protocol}, port={args.port}, slave_id={args.slave_id})...")
 
@@ -131,8 +131,8 @@ async def run(args):
         if endpoint is not None:
             print(f"     Transport: {enum_name(endpoint.protocol)} on {endpoint.port_name} (Slave ID: 0x{endpoint.slave_id:02X})")
 
-        # 1. Apply Fingertip Force/Torque + Pressure Array Layout
-        print("\n--- 1. Applying Fingertip Force/Torque + Pressure Array Hybrid Layout ---")
+        # 1. Apply UF3 Layout
+        print("\n--- 1. Applying UF3 Layout ---")
         force_torque_pressure_array_layout = build_force_torque_pressure_array_layout()
         await hand.touch.set_layout(force_torque_pressure_array_layout)
         active_layout = hand.touch.layout
@@ -147,7 +147,7 @@ async def run(args):
         for module in active_layout.modules:
             module_id = module.module_id
             en = (mask & (1 << module_id)) != 0
-            name = module.layout_id.replace("_", " ")
+            name = enum_name(module.region)
             print(f"     Module {module_id:2d} ({name:18s}): {'ENABLED' if en else 'DISABLED'}")
 
         # 3. Read frames using the device's current read mode.
@@ -168,7 +168,7 @@ async def run(args):
             print(f"\n[Frame #{frame_idx:02d}] Timestamp: {timestamp_s:.3f}s | Sequence: {frame.sequence}")
             raw_modules = list(getattr(frame, "modules", []) or [])
             print("  Module slots: " + ", ".join(
-                f"id={getattr(m, 'module_id', '?')}:{getattr(m, 'layout_id', '?')}[{len(getattr(m, 'points', []) or [])}]"
+                f"id={getattr(m, 'module_id', '?')}[{len(getattr(m, 'points', []) or [])}]"
                 for m in raw_modules
             ))
 
@@ -199,8 +199,8 @@ async def run(args):
                     f"Points={len(points)} (max={max(points) if points else 0})"
                 )
 
-            # Parse Pressure Array modules (pads + palm) from the canonical module list.
-            print("  pressure_array_* Piezoresistive Array Modules:")
+            # Parse Tactile array modules (pads + palm) from the canonical module list.
+            print("  UF3 finger-pad and palm modules:")
             pressure_array_modules = [
                 module
                 for module in raw_modules
@@ -213,14 +213,14 @@ async def run(args):
                     peak = max(points)
                     average = sum(points) / len(points)
                     print(
-                        f"     [id={module.module_id:2d} {module.layout_id:18s}] "
+                        f"     [id={module.module_id:2d}] "
                         f"Points: {len(points):3d} | Peak: {peak:4d} {point_unit} | "
                         f"Mean: {average:6.1f} {point_unit} | Active: {active:3d}/{len(points):3d}"
                     )
                 else:
                     regional = getattr(module, "regional_forces_mn", None)
                     print(
-                        f"     [id={module.module_id:2d} {module.layout_id:18s}] "
+                        f"     [id={module.module_id:2d}] "
                         f"regional_forces_mn={regional!r} state={enum_name(module.sample_state)}"
                     )
 
@@ -255,34 +255,31 @@ async def run(args):
                 "\n--- 5. Testing Legacy Read Mode "
                 "(PointArray <-> LegacyForceSummary) ---"
             )
-            print("Switching to legacy secondary-calibrated force summary mode...")
-            await hand.touch.set_read_mode(
-                touch_read_mode("LegacyForceSummary", "ForceSummary")
-            )
-            await asyncio.sleep(0.05)
-            frame_summary = await hand.touch.snapshot()
-            regional_values = [
-                value
-                for module in frame_summary.modules
-                for value in (getattr(module, "regional_forces_mn", None) or [])
-            ]
-            if regional_values:
-                print(
-                    f"[OK] Legacy summary received {len(regional_values)} regional values: "
-                    f"{regional_values[:8]}..."
+            try:
+                print("Switching to legacy secondary-calibrated force summary mode...")
+                await hand.touch.set_read_mode(
+                    touch_read_mode("LegacyForceSummary", "ForceSummary")
                 )
-            else:
-                print("[OK] Legacy secondary-calibrated summary mode executed.")
-
-            print("Restoring PointArray mode...")
-            await hand.touch.set_read_mode(
-                touch_read_mode("PointArray", "TactileArray")
-            )
-            await asyncio.sleep(0.05)
-            print("[OK] PointArray mode restored.")
+                await asyncio.sleep(0.05)
+                frame_summary = await hand.touch.snapshot()
+                regional_values = [
+                    value
+                    for module in frame_summary.modules
+                    for value in (getattr(module, "regional_forces_mn", None) or [])
+                ]
+                if regional_values:
+                    print(
+                        f"[OK] Legacy summary received {len(regional_values)} regional values: "
+                        f"{regional_values[:8]}..."
+                    )
+                else:
+                    print("[OK] Legacy secondary-calibrated summary mode executed.")
+            finally:
+                await hand.touch.set_read_mode(current_read_mode)
+                print(f"[OK] Restored {enum_name(current_read_mode)}.")
 
         print("\n" + "=" * 70)
-        print("[SUCCESS] Revo3 Fingertip Force/Torque + Pressure Array Hybrid Touch verification complete!")
+        print("[SUCCESS] Revo3 UF3 (36 palm points) verification complete!")
         print("=" * 70)
 
     finally:

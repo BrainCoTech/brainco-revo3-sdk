@@ -61,7 +61,7 @@ from 1.x servo.
 | `trajectory_control.py` | Run an explicitly enabled joint and full-hand trajectory sequence |
 | `firmware_update.py` | Update a selected main, image, or motor firmware target |
 | `finger_motion.py` | Run an explicitly enabled finger and thumb motion workflow |
-| `touch_hybrid.py` | Verify a confirmed fingertip force/torque and pressure-array hybrid touch layout |
+| `touch_hybrid.py` | Verify a confirmed UF3 layout (36 palm points) |
 
 `firmware_update.py` requires `--run`, defaults to the `main` target, and also
 supports `--target image` and `--target motor`. An `Indeterminate` result does
@@ -123,20 +123,24 @@ whether a command should be retried.
 `touch_hybrid.py` requires a hardware layout confirmed from the target hand's
 BOM or validation record. Its `set_layout()` call changes only SDK parsing for
 the current connection session. `--test-tare` changes calibration state, and
-`--test-modes` changes the pressure-array read mode; both are disabled by default.
+`--test-modes` temporarily changes the array read mode and attempts to restore
+the original mode even if the snapshot fails. Both options are disabled by default.
 
 When an Ultra VisionTouch serial number and register 135 cannot identify the
 product or its main-link array, use the explicit session overrides in
 `touch_sensor.py` only after checking the target hand's BOM or validation
-record:
+record. The following example assumes UV1 with a 36-point palm:
 
 ```bash
 python python/revo3/touch_sensor.py --port /dev/ttyUSB0 \
-  --model ultra-vision-touch --layout vision_mt
+  --model ultra-vision-touch --layout UV1
 ```
 
-For `vision_mx`, pass the target hand's 11 physical module point counts with
-`--mx-point-counts` when the device cannot provide them before layout setup.
+For `UV3` or `UV4`, pass the target hand's 11 physical module point counts with
+`--point-counts` when the device cannot provide them before layout setup.
+Use physical IDs 0–10 in order, with the palm first, then alternating tips and pads
+from thumb to little finger. For a confirmed 248-point layout, use
+`--point-counts 118,0,22,0,27,0,27,0,27,0,27`. The zeroes mark unused fingertip slots.
 The layout contains only main-link finger-pad and palm modules; independent
 vision tactile fingertips remain outside this SDK snapshot.
 

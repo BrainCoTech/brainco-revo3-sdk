@@ -81,20 +81,20 @@ make -C c/platform/linux/revo3_ec
 ./c/build/demo/teaching_mode --move
 ```
 
-`touch_sensor` 只读。对于 Ultra VisionTouch，它仅报告检测到的主链压力阵列或高密度阵列指垫和掌部模块；独立视触觉指尖不属于本 SDK snapshot。如果序列号和寄存器 135 无法识别具有压力阵列主链拓扑的设备，请仅在确认硬件布局后应用会话级 override：
+`touch_sensor` 只读。对于 Ultra VisionTouch，它仅报告 UV1～UV4 主链路上检测到的指腹和手掌模组；独立视触觉指尖不属于本 SDK snapshot。如果序列号和寄存器 135 无法识别手掌为 36 点的 UV1 或 UV2，请仅在确认硬件布局后应用会话级 override：
 
 ```bash
 ./c/build/demo/touch_sensor --port /dev/ttyUSB0 \
-  --model ultra-vision-touch --layout vision-mt
+  --model ultra-vision-touch --layout UV1
 ```
 
-确认高密度触觉阵列后，可使用 `--layout vision-mx --mx-point-counts <11 comma-separated counts>`。这些 override 不写入设备寄存器，并且不包含独立视触觉指尖。
+UV3、UV4 使用对应的 `--layout UV3` 或 `--layout UV4`，按物理模组 ID 0～10 的顺序传入 11 个点数。先填手掌，再从拇指到小指交替填写指尖和指腹。已确认使用 248 点布局时，传入 `--point-counts 118,0,22,0,27,0,27,0,27,0,27`，其中 0 表示主链路不使用对应的指尖位置。此设置不写入设备寄存器。
 
 `firmware_update` 是独立的破坏性维护流程。它支持 `main`、`image` 和 `motor` 目标，默认超时为 600 秒，且没有 `--run` 时拒绝连接。结果为 `Indeterminate` 时不要立即重试；先检查 operation effect 和 recovery requirement，再验证设备状态。
 
 `mit_plan` 与 Python `mit_plan.py` 使用相同默认计划：100 Hz 五次轨迹，从初始反馈位置移动到各目标关节配置范围的 50% 后返回，每段 800 ms，`Kp=3.0`、`Kd=0.3`，前馈电流为零。初始位置容差默认 0.1 度，可显式设置为非负值；容差内的越界反馈会先钳制到最近的配置限位。位置或速度限位无效时，示例会在打开 ServoSession 前停止。
 
-`touch_hybrid` 要求已确认的指尖力/力矩和压力阵列硬件布局。默认只改变当前 SDK 会话的解析布局。仅在确实需要改变触觉校准状态时传入 `--test-tare`。
+`touch_hybrid` 要求已确认的 UF3 布局（手掌 36 点）。默认只改变当前 SDK 会话的解析布局。仅在确实需要改变触觉校准状态时传入 `--test-tare`。
 
 `discover_devices` 默认找到第一个匹配项后停止。使用 `--scan-all` 扫描所有候选项，或用 `--port`、`--protocol`、`--slave-id`、`--modbus-baudrate`、`--canfd-data-baudrate` 限制扫描范围。CANFD 自动检测默认依次尝试 `5M`、`4M`、`2M`、`1M`；BrainCo USB2CANFD 仅支持 `5M`。
 

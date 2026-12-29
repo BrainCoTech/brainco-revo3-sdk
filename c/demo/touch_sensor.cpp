@@ -34,7 +34,7 @@ std::vector<std::uint16_t> parse_point_counts(const std::string &value) {
     std::size_t consumed = 0;
     const auto count = std::stoul(item, &consumed, 0);
     if (item.empty() || consumed != item.size() || count > UINT16_MAX) {
-      throw std::invalid_argument("invalid --high-density-matrix-point-counts value");
+      throw std::invalid_argument("invalid --point-counts value");
     }
     counts.push_back(static_cast<std::uint16_t>(count));
     if (end == std::string::npos) {
@@ -44,7 +44,7 @@ std::vector<std::uint16_t> parse_point_counts(const std::string &value) {
   }
   if (counts.size() != 11) {
     throw std::invalid_argument(
-        "--high-density-matrix-point-counts requires exactly 11 comma-separated values");
+        "--point-counts requires exactly 11 comma-separated values");
   }
   return counts;
 }
@@ -56,8 +56,8 @@ Options parse_options(int argc, char **argv) {
     if (argument == "--help" || argument == "-h") {
       std::printf(
           "Usage: %s [--port NAME] [--model ultra-vision-touch] "
-          "[--layout auto|vision-pressure-array|vision-high-density-matrix] "
-          "[--high-density-matrix-point-counts COUNTS]\n",
+          "[--layout auto|UV1|UV2|UV3|UV4] "
+          "[--point-counts COUNTS]\n",
           argv[0]);
       std::exit(0);
     } else if (argument == "--port") {
@@ -70,19 +70,39 @@ Options parse_options(int argc, char **argv) {
       options.override_ultra_vision_touch = true;
     } else if (argument == "--layout") {
       options.layout = require_value(argc, argv, index, "--layout");
+      if (options.layout == "UV1" || options.layout == "UV2" || options.layout == "vision-mt") {
+        options.layout = "vision-pressure-array";
+      } else if (options.layout == "UV3" || options.layout == "UV4" || options.layout == "vision-mx") {
+        options.layout = "vision-high-density-matrix";
+      }
       if (options.layout != "auto" && options.layout != "vision-pressure-array" &&
           options.layout != "vision-high-density-matrix") {
         throw std::invalid_argument(
-            "--layout must be auto, vision-pressure-array, or vision-high-density-matrix");
+            "--layout must be auto, UV1, UV2, UV3 or UV4");
       }
-    } else if (argument == "--high-density-matrix-point-counts") {
+    } else if (argument == "--point-counts" || argument == "--mx-point-counts" ||
+               argument == "--high-density-matrix-point-counts") {
       options.high_density_matrix_point_counts = parse_point_counts(
-          require_value(argc, argv, index, "--high-density-matrix-point-counts"));
+          require_value(argc, argv, index, "--point-counts"));
     } else if (!argument.empty() && argument.front() != '-') {
       options.discovery.port = argument;
     } else {
       throw std::invalid_argument("unknown option: " + argument);
     }
+  }
+  const auto &counts = options.high_density_matrix_point_counts;
+  if (options.layout == "vision-high-density-matrix") {
+    if (counts.size() != 11) {
+      throw std::invalid_argument("UV3/UV4 requires --point-counts for physical modules 0..10");
+    }
+    for (std::size_t i = 0; i < counts.size(); i += 2) {
+      const auto limit = i == 0 ? 200 : 120;
+      if (counts[i] == 0 || counts[i] > limit) {
+        throw std::invalid_argument("invalid --point-counts for module " + std::to_string(i));
+      }
+    }
+  } else if (!counts.empty()) {
+    throw std::invalid_argument("--point-counts requires --layout UV3 or UV4");
   }
   return options;
 }
@@ -96,7 +116,7 @@ revo3::TouchLayout build_vision_array_layout(
   if (layout_name == "vision-high-density-matrix" &&
       high_density_matrix_point_counts.size() != 11) {
     throw std::invalid_argument(
-        "vision-high-density-matrix requires --high-density-matrix-point-counts for physical modules 0..10");
+        "UV3/UV4 requires --point-counts for physical modules 0..10");
   }
   for (std::uint8_t index = 0; index < 5; ++index) {
     const auto physical_id = physical_ids[index];
@@ -154,8 +174,7 @@ int main(int argc, char **argv) {
     if (options.layout != "auto") {
       touch.set_layout(
           build_vision_array_layout(options.layout, options.high_density_matrix_point_counts));
-      std::printf("Applied model/layout override: UltraVisionTouch + %s\n",
-                  options.layout.c_str());
+      std::printf("Applied finger-pad and palm layout override.\n");
     }
     const auto layout = touch.layout();
     std::printf("Touch modules: %zu regions=%zu\n", layout.modules.size(),
@@ -172,10 +191,10 @@ int main(int argc, char **argv) {
     bool has_pressure_array = false;
     bool has_high_density_matrix = false;
     for (const auto &module : layout.modules) {
-      std::printf("  module=%u region=%u[%u] points=%u layout=%s signals=%zu\n",
+      std::printf("  module=%u region=%u[%u] points=%u signals=%zu\n",
                   module.module_id, static_cast<unsigned>(module.region),
                   module.region_index, module.point_count,
-                  module.layout_id.c_str(), module.signals.size());
+                  module.signals.size());
       has_pressure_array =
           has_pressure_array || module.layout_id.rfind("pressure_array_", 0) == 0;
       has_high_density_matrix = has_high_density_matrix ||

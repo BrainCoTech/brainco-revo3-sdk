@@ -6,6 +6,8 @@ All examples use the 2.x `Manager -> Hand` object API.
 
 ## Install
 
+These examples target SDK 2.3.5 and require `bc-revo3-sdk>=2.3.5,<2.4`. Use the matching examples for SDK 2.4.0 because the touch layout API changed.
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate

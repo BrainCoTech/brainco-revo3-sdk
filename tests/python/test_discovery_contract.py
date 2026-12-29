@@ -12,9 +12,18 @@ from unittest.mock import AsyncMock, patch
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "examples" / "python" if (ROOT / "examples" / "python").exists() else ROOT / "python"
 sys.path.insert(0, str(EXAMPLES / "revo3"))
-with patch.dict(sys.modules, {"logger": SimpleNamespace(getLogger=lambda level: logging.getLogger("test"))}):
+# Restore only the logger stub. Removing native modules from sys.modules
+# would cause the SDK to register its logger twice on the next import.
+_previous_logger = sys.modules.get("logger")
+try:
+    sys.modules["logger"] = SimpleNamespace(getLogger=lambda level: logging.getLogger("test"))
     import discover_devices as discovery
     import common_imports as common
+finally:
+    if _previous_logger is None:
+        sys.modules.pop("logger", None)
+    else:
+        sys.modules["logger"] = _previous_logger
 
 
 class DiscoveryContract(unittest.IsolatedAsyncioTestCase):

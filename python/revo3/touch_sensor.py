@@ -6,8 +6,40 @@ import asyncio
 from bc_revo3_sdk import main_mod as sdk
 
 
+def normalize_layout(value: str) -> str:
+    key = value.lower().replace("+", "_").replace("-", "_")
+    return {
+        "ut1": "pressure_array",
+        "uf3": "force_torque_pressure_array",
+        "uv1": "vision_pressure_array",
+        "uv2": "vision_pressure_array",
+        "uv3": "vision_high_density_matrix",
+        "uv4": "vision_high_density_matrix",
+        "vision_mt": "vision_pressure_array",
+        "vision_mx": "vision_high_density_matrix",
+    }.get(key, key)
+
+
+def physical_array_counts(counts):
+    """Expand the SDK's compact palm-and-pad result to physical module slots."""
+    if counts is None or len(counts) not in (6, 11):
+        raise ValueError("Provide --point-counts with 11 confirmed physical module counts")
+    if len(counts) == 6:
+        physical = [0] * 11
+        physical[::2] = counts
+        counts = physical
+    for index, count in enumerate(counts):
+        if not 0 <= count <= 65535:
+            raise ValueError(f"Invalid point count for module {index}")
+        if index % 2 == 0:
+            limit = 200 if index == 0 else 120
+            if not 1 <= count <= limit:
+                raise ValueError(f"Module {index} requires 1..{limit} points")
+    return counts
+
+
 def build_standard_layout(layout_type: str, high_density_matrix_point_counts: list[int] | None = None) -> sdk.TouchLayout | None:
-    norm = layout_type.lower().replace("+", "_").replace("-", "_")
+    norm = normalize_layout(layout_type)
     if norm in ("auto", "none"):
         return None
 
@@ -44,11 +76,7 @@ def build_standard_layout(layout_type: str, high_density_matrix_point_counts: li
         return sdk.TouchLayout(modules)
 
     if norm in ("vision_high_density_matrix", "vision_tips_high_density_matrix_pads_high_density_matrix_palm"):
-        if high_density_matrix_point_counts is None or len(high_density_matrix_point_counts) != 11:
-            raise ValueError(
-                "vision_high_density_matrix requires 11 physical module point counts; "
-                "pass --high-density-matrix-point-counts when they cannot be read automatically"
-            )
+        high_density_matrix_point_counts = physical_array_counts(high_density_matrix_point_counts)
         modules = []
         for i, physical_id in enumerate([2, 4, 6, 8, 10]):
             count = high_density_matrix_point_counts[physical_id]
@@ -114,7 +142,7 @@ def build_standard_layout(layout_type: str, high_density_matrix_point_counts: li
         return sdk.TouchLayout(modules)
 
     if norm in ("force_torque_high_density_matrix", "fingertip_force_torque_tips_high_density_matrix_pads"):
-        counts = high_density_matrix_point_counts or [200, 80, 120, 80, 120, 80, 120, 80, 120, 80, 120]
+        counts = physical_array_counts(high_density_matrix_point_counts)
         modules = []
         for i in range(5):
             modules.append(
@@ -129,7 +157,7 @@ def build_standard_layout(layout_type: str, high_density_matrix_point_counts: li
             )
         physical_indices = [2, 4, 6, 8, 10]
         for i, phys_idx in enumerate(physical_indices):
-            count = counts[phys_idx] if phys_idx < len(counts) else 80
+            count = counts[phys_idx]
             modules.append(
                 sdk.TouchModuleLayout(
                     f"high_density_matrix_finger_pad_{count}",
@@ -140,7 +168,7 @@ def build_standard_layout(layout_type: str, high_density_matrix_point_counts: li
                     count,
                 )
             )
-        palm_count = counts[0] if counts else 200
+        palm_count = counts[0]
         modules.append(
             sdk.TouchModuleLayout(
                 f"high_density_matrix_palm_{palm_count}",
@@ -168,25 +196,25 @@ def build_standard_layout(layout_type: str, high_density_matrix_point_counts: li
         return sdk.TouchLayout(modules)
 
     if norm == "pressure_array":
-        pressure_array_counts = [36, 31, 57, 21, 52, 21, 52, 21, 52, 21, 52]
-        modules = [
-            sdk.TouchModuleLayout(
-                f"pressure_array_module_{count}",
-                i,
-                sdk.TouchRegion.Fingertip if i in (1, 3, 5, 7, 9) else (sdk.TouchRegion.Palm if i == 0 else sdk.TouchRegion.FingerPad),
-                i,
-                [sdk.TouchSignal.TouchPoint],
-                count,
-            )
-            for i, count in enumerate(pressure_array_counts)
-        ]
+        modules = []
+        for i, count in enumerate([36, 31, 57] + [21, 52] * 4):
+            if i == 0:
+                region, kind = sdk.TouchRegion.Palm, "palm"
+            elif i % 2:
+                region = sdk.TouchRegion.Fingertip
+                kind = "thumb_tip" if i == 1 else "fingertip"
+            else:
+                region = sdk.TouchRegion.FingerPad
+                kind = "thumb_pad" if i == 2 else "finger_pad"
+            modules.append(sdk.TouchModuleLayout(
+                f"pressure_array_{kind}_{count}", i, region,
+                (i - 1) // 2 if i else 0, [sdk.TouchSignal.TouchPoint], count,
+            ))
         return sdk.TouchLayout(modules)
 
     raise ValueError(
         f"Unknown layout type: {layout_type}. Supported: "
-        "auto, vision_pressure_array, vision_high_density_matrix, "
-        "force_torque_pressure_array, force_torque_high_density_matrix, "
-        "fingertip_force_torque, pressure_array"
+        "auto, UT1, UF3, UV1, UV2, UV3, UV4 (UT1, UF3, UV1 and UV2 use a 36-point palm)"
     )
 
 
@@ -216,12 +244,12 @@ async def run(args: argparse.Namespace) -> None:
 
         if args.layout:
             high_density_matrix_counts = args.high_density_matrix_point_counts
-            norm_layout = args.layout.lower().replace("+", "_")
+            norm_layout = normalize_layout(args.layout)
             if "high_density_matrix" in norm_layout and high_density_matrix_counts is None:
                 try:
                     high_density_matrix_counts = await hand.touch.point_counts()
-                except Exception:
-                    pass
+                except sdk.SdkError as exc:
+                    raise RuntimeError("Cannot read array counts. Supply --point-counts with confirmed values.") from exc
             new_layout = build_standard_layout(args.layout, high_density_matrix_counts)
             if new_layout is not None:
                 await hand.touch.set_layout(new_layout)
@@ -250,7 +278,7 @@ async def run(args: argparse.Namespace) -> None:
             reg_name = getattr(module.region, "name", str(module.region))
             print(
                 f"  module {module.module_id:02d}: {reg_name:<10}[{module.region_index}], "
-                f"points={module.point_count:3d}, signals=[{signals}], layout={module.layout_id}"
+                f"points={module.point_count:3d}, signals=[{signals}]"
             )
         print(f"Enabled mask: 0x{await hand.touch.enabled_mask():04x}")
 
@@ -268,8 +296,8 @@ async def run(args: argparse.Namespace) -> None:
         ]
         array_units = {}
         if any(module.layout_id.startswith("high_density_matrix_") for module in array_modules):
-            channel_counts = await hand.touch.point_counts()
-            print(f"high_density_matrix_* ADC channel counts: {channel_counts}")
+            channel_counts = {m.module_id: m.point_count for m in array_modules}
+            print(f"Array channel counts by module: {channel_counts}")
         array_modes = {}
         for module in array_modules:
             mode = await hand.touch.value_mode(module.module_id)
@@ -337,7 +365,7 @@ async def run(args: argparse.Namespace) -> None:
                     non_zero = sum(1 for p in pts if p > 0)
                     point_unit = array_units.get(mod.module_id, "raw")
                     print(
-                        f"    [Mod {mod.module_id:02d} | {mod.layout_id:<16}] "
+                        f"    [Mod {mod.module_id:02d}] "
                         f"Points({len(pts):2d}): max={pts_max:5d} {point_unit}, "
                         f"min={pts_min:5d} {point_unit}, sum={pts_sum:7d} {point_unit}, "
                         f"non-zero={non_zero:2d}/{len(pts):2d}"
@@ -379,15 +407,20 @@ def parse_args() -> argparse.Namespace:
         type=str,
         default="auto",
         help=(
-            "Touch layout override: auto, vision_pressure_array, vision_high_density_matrix, "
-            "force_torque_pressure_array, force_torque_high_density_matrix, "
-            "fingertip_force_torque, pressure_array"
+            "Touch layout override: auto, UT1, UF3, UV1, UV2, UV3, UV4 (UT1, UF3, UV1 and UV2 use a 36-point palm)"
         ),
     )
     parser.add_argument(
-        "--high-density-matrix-point-counts",
+        "--point-counts",
+        dest="high_density_matrix_point_counts",
         type=lambda value: [int(item, 0) for item in value.split(",")],
-        help="Comma-separated point counts for physical high_density_matrix_* modules 0..10",
+        help="Comma-separated point counts for physical modules 0..10",
+    )
+    parser.add_argument(
+        "--high-density-matrix-point-counts", "--mx-point-counts",
+        dest="high_density_matrix_point_counts",
+        type=lambda value: [int(item, 0) for item in value.split(",")],
+        help=argparse.SUPPRESS,
     )
     args = parser.parse_args()
     if args.count <= 0:
@@ -396,8 +429,15 @@ def parse_args() -> argparse.Namespace:
         parser.error("interval must be non-negative")
     if args.high_density_matrix_point_counts is not None and len(args.high_density_matrix_point_counts) != 11:
         parser.error(
-            "--high-density-matrix-point-counts requires exactly 11 comma-separated values"
+            "--point-counts requires exactly 11 comma-separated values"
         )
+    if args.high_density_matrix_point_counts is not None:
+        if "high_density_matrix" not in normalize_layout(args.layout):
+            parser.error("--point-counts requires a compatible layout such as UV3 or UV4")
+        try:
+            physical_array_counts(args.high_density_matrix_point_counts)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.modules is not None:
         if not args.modules:
             parser.error("--modules must contain at least one module ID")

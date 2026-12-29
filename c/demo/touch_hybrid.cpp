@@ -24,7 +24,7 @@ static revo3::TouchLayout build_force_torque_pressure_array_layout() {
     mod.point_count = 48;
     layout.modules.push_back(mod);
   }
-  // 5 Pressure Array FingerPads (module_id: 2, 4, 6, 8, 10)
+  // 5 Tactile array FingerPads (module_id: 2, 4, 6, 8, 10)
   uint16_t pressure_array_pad_counts[5] = {57, 52, 52, 52, 52};
   for (uint8_t i = 0; i < 5; ++i) {
     revo3::TouchModuleLayout mod{};
@@ -36,7 +36,7 @@ static revo3::TouchLayout build_force_torque_pressure_array_layout() {
     mod.point_count = pressure_array_pad_counts[i];
     layout.modules.push_back(mod);
   }
-  // 1 Pressure Array Palm (module_id: 0)
+  // 1 Tactile array Palm (module_id: 0)
   {
     revo3::TouchModuleLayout mod{};
     mod.layout_id = "pressure_array_palm_36";
@@ -70,7 +70,7 @@ int main(int argc, char **argv) {
     }
 
     std::printf("=================================================================\n");
-    std::printf("      Revo3 C++ SDK Fingertip Force/Torque + Pressure Array Hybrid Touch Verification Demo       \n");
+    std::printf("      Revo3 C++ SDK UF3 (36 palm points) Verification Demo       \n");
     std::printf("=================================================================\n");
 
     revo3::Manager manager;
@@ -84,8 +84,8 @@ int main(int argc, char **argv) {
     const char *point_unit =
         value_mode == revo3::TouchValueMode::Force ? "mN" : "ADC";
 
-    // 1. Set Fingertip Force/Torque + Pressure Array Hybrid Layout
-    std::printf("\n--- 1. Setting Fingertip Force/Torque + Pressure Array Hybrid Layout (11 Modules) ---\n");
+    // 1. Set UF3 Layout
+    std::printf("\n--- 1. Setting UF3 Layout (11 Modules) ---\n");
     touch.set_layout(build_force_torque_pressure_array_layout());
     const auto active_layout = touch.layout();
     std::printf("[OK] Registered layout with %zu modules, %zu regions\n",
@@ -121,8 +121,8 @@ int main(int argc, char **argv) {
           for (auto p : m.points) {
             if (p > peak) peak = p;
           }
-          std::printf("  [Mod %2u %-18s] Pts=%2zu | Peak=%4u %s\n",
-                      m.module_id, m.layout_id.c_str(), m.points.size(), peak,
+          std::printf("  [Mod %2u] Pts=%2zu | Peak=%4u %s\n",
+                      m.module_id, m.points.size(), peak,
                       point_unit);
         }
       }

@@ -6,6 +6,8 @@
 
 ## 安装
 
+这套示例配套 SDK 2.3.5，依赖范围为 `bc-revo3-sdk>=2.3.5,<2.4`。SDK 2.4.0 调整了触觉布局接口，请使用对应版本的示例。
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate

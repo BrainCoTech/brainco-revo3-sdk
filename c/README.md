@@ -105,20 +105,21 @@ Device discovery and examples:
 ```
 
 `touch_sensor` is read-only. On Ultra VisionTouch it reports only detected
-main-link pressure-array or high-density-array finger-pad and palm modules; independent vision tactile
+finger-pad and palm modules on the primary link (UV1–UV4); independent vision tactile
 fingertips are outside this SDK snapshot.
 
 If the serial number and register 135 cannot identify an Ultra VisionTouch
-hand with a pressure-array main-link topology, apply confirmed session overrides:
+hand (UV1 or UV2 with a 36-point palm), apply confirmed session overrides:
 
 ```bash
 ./c/build/demo/touch_sensor --port /dev/ttyUSB0 \
-  --model ultra-vision-touch --layout vision-mt
+  --model ultra-vision-touch --layout UV1
 ```
 
-Use `--layout vision-mx --mx-point-counts <11 comma-separated counts>` for a
-confirmed high-density tactile array. These overrides do not write device registers, and the
-layout intentionally excludes the independent vision tactile fingertips.
+For UV3 or UV4, select `--layout UV3` or `--layout UV4` and pass 11 counts in
+physical ID order (palm, then alternating tips and pads from thumb to little finger).
+For a confirmed 248-point layout, use `--point-counts 118,0,22,0,27,0,27,0,27,0,27`.
+The zeroes mark unused fingertip slots. The override does not write device registers.
 
 `firmware_update` is the standalone destructive maintenance workflow. It
 supports `main`, `image`, and `motor` targets, defaults to a 600-second
@@ -137,7 +138,7 @@ within tolerance is clamped to the nearest configured limit before motion. The
 demo reuses `common/revo3_mit_plan.hpp`, which is also shared with the EtherCAT example,
 and prints periodic position feedback plus the measured command rate.
 
-`touch_hybrid` requires a confirmed fingertip force/torque and pressure-array hardware layout. It changes
+`touch_hybrid` requires a confirmed UF3 layout (36 palm points). It changes
 only the current SDK session's parsing layout by default. Pass `--test-tare`
 only when changing touch calibration state is intended.
 
