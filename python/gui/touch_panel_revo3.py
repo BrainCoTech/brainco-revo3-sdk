@@ -2214,6 +2214,13 @@ class Revo3TouchSubPanel(QWidget):
             # product codes to touch profiles and reads runtime array sizes.
             self.has_fingertip_force_torque_touch = any(lid.startswith("fingertip_force_torque_") for lid in layout_ids)
             self.has_high_density_matrix_touch = any(lid.startswith("high_density_matrix_") for lid in layout_ids)
+            if self.has_high_density_matrix_touch:
+                counts = {
+                    module.module_id: module.point_count
+                    for module in self._high_density_matrix_modules()
+                }
+                self.high_density_matrix_point_counts = [counts.get(i, 0) for i in range(11)]
+                self._high_density_matrix_frame_counts_synced = all(counts.values())
             self.has_pressure_array_touch = any(lid.startswith("pressure_array_") for lid in layout_ids)
             self.is_hybrid = self.has_fingertip_force_torque_touch and (
                 self.has_high_density_matrix_touch or self.has_pressure_array_touch

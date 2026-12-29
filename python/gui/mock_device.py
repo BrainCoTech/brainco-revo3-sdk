@@ -103,9 +103,10 @@ class MockRevo3TouchData:
         is_mx: bool = False,
         high_density_matrix_modes=None,
         pressure_array_value_mode: int = 2,
+        matrix_counts=None,
     ):
         physical_sizes = (
-            HIGH_DENSITY_MATRIX_TOUCH_POINT_COUNTS
+            (matrix_counts if matrix_counts is not None else HIGH_DENSITY_MATRIX_TOUCH_POINT_COUNTS)
             if is_mx
             else [36, 31, 57, 21, 52, 21, 52, 21, 52, 21, 52]
         )
@@ -169,7 +170,11 @@ class MockHand:
     is_mock = True
 
     def __init__(self, mock_type=None):
-        self.mock_type = (mock_type or "ut1").lower()
+        profile = (mock_type or "ut1").lower()
+        self.mock_type = "ut2" if profile == "ut2-dv2" else profile
+        self.matrix_counts = HIGH_DENSITY_MATRIX_TOUCH_POINT_COUNTS.copy()
+        if profile == "ut2":
+            self.matrix_counts[0] = 118
         self.model = mock_model(self.mock_type)
         self.supports_touch = self.mock_type in {
             "ut1", "ut2", "uf1", "uf2", "uf3", "uv1", "uv2", "uv3", "uv4", "pt1", "dt1"
@@ -206,7 +211,7 @@ class MockHand:
             model=self.model,
             hand_side=hand,
             serial_number=(
-                "BCUTL40000000000"
+                f"BC{self.mock_type[:2].upper()}R{self.mock_type[2]}00000000000"
                 if self.has_high_density_matrix_touch
                 else f"MOCK-{str(self.model).upper()}"
             ),
@@ -240,10 +245,10 @@ class MockHand:
         if not self.supports_touch:
             modules = []
         elif self.has_high_density_matrix_touch:
-            modules = [
-                MockTouchModule(f"high_density_matrix_module_{i}", i, HIGH_DENSITY_MATRIX_TOUCH_POINT_COUNTS[i])
-                for i in range(11)
-            ]
+            modules = []
+            for i, count in enumerate(self.matrix_counts):
+                region = "palm" if i == 0 else "fingertip" if i % 2 else "finger_pad"
+                modules.append(MockTouchModule(f"high_density_matrix_{region}_{count}", i, count))
         elif self.is_fingertip_force_torque_touch:
             force_torque_only = self.mock_type == "uf1"
             layout_id = "fingertip_force_torque" if force_torque_only else "fingertip_force_torque_48"
@@ -499,6 +504,9 @@ class MockHand:
         self.max_continuous_current = float(value)
 
     async def get_all_touch_data(self, _slave_id):
+        return self.touch_frame()
+
+    def touch_frame(self):
         read_mode = self.flags.get("touch_read_mode", 0)
         global_mode = self.flags.get("touch_value_mode", 2)
         high_density_matrix_modes = [
@@ -511,6 +519,7 @@ class MockHand:
             is_mx=self.has_high_density_matrix_touch,
             high_density_matrix_modes=high_density_matrix_modes,
             pressure_array_value_mode=global_mode,
+            matrix_counts=self.matrix_counts,
         )
 
     async def get_touch_read_mode(self, _slave_id):
@@ -565,7 +574,7 @@ class MockHand:
         return True
 
     async def get_touch_module_point_counts(self, _slave_id):
-        return HIGH_DENSITY_MATRIX_TOUCH_POINT_COUNTS.copy()
+        return self.matrix_counts.copy()
 
     async def get_touch_value_mode(self, _slave_id):
         value = self.flags.get("touch_value_mode", 2)

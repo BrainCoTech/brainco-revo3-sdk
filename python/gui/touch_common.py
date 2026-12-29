@@ -238,6 +238,14 @@ class HeatmapChart(QWidget):
         header.addWidget(self.stats_label)
         layout.addWidget(header_frame)
 
+        if self.point_count and self.coord_map is None:
+            notice = QLabel(
+                "按通道顺序显示，网格位置不代表实际触点位置 / "
+                "The grid shows channel order only. Physical positions may differ."
+            )
+            notice.setWordWrap(True)
+            layout.addWidget(notice)
+
         self.palm_mapping_notice = QLabel(
             "压阻阵列 71 点掌心空间映射尚未适配：当前仅按旧版坐标显示前 36 点，"
             "请勿据此判断实际受压位置。\n"

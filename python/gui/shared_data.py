@@ -37,7 +37,6 @@ COLLECTOR_CONFIG_WARN_AFTER_S = 0.5
 COLLECTOR_CONFIG_REPEAT_WARN_AFTER_S = 2.0
 COLLECTOR_LIFECYCLE_WARN_AFTER_S = 0.5
 COLLECTOR_LIFECYCLE_REPEAT_WARN_AFTER_S = 2.0
-from .mock_device import MockRevo3MotorStatusData, MockRevo3TouchData
 
 
 def _sdk_error_text(error) -> str:
@@ -479,7 +478,6 @@ class SharedDataManager(QObject):
         self.touch_frequency = DEFAULT_TOUCH_FREQ
         self._control_priority_depth = 0
         self._saved_frequencies = None
-        self._mock_tick = 0
         self._latest_revo3_motor = None
         self._latest_revo3_motor_sequence = 0
         self._latest_revo3_touch = None
@@ -1146,7 +1144,6 @@ class SharedDataManager(QObject):
     def _emit_updates(self):
         self._ui_fps_counter.tick()
         if getattr(self._device, "is_mock", False):
-            self._mock_tick += 1
             motor = self._device._status()
             self.revo3_motor_buffer.push(motor)
             motor, motor_sequence = self.revo3_motor_buffer.peek_latest_with_sequence()
@@ -1154,7 +1151,7 @@ class SharedDataManager(QObject):
             self._latest_revo3_motor_sequence = motor_sequence
             self.revo3_motor_updated.emit(motor)
             if self.revo3_touch_buffer:
-                touch = MockRevo3TouchData(self._mock_tick * 0.05)
+                touch = self._device.touch_frame()
                 self.revo3_touch_buffer.push(touch)
                 touch, touch_sequence = self.revo3_touch_buffer.peek_latest_with_sequence()
                 self._latest_revo3_touch = touch
