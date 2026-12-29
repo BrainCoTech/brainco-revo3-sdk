@@ -38,8 +38,8 @@ def main(argv=None):
     parser.add_argument("--diagnostics", type=Path, help="Export an offline environment ZIP and exit")
     parser.add_argument("--revo3-modbus", action="store_true",
                         help="Only detect Revo3 Modbus devices (hides other protocols)")
-    parser.add_argument("--mock", nargs="?", const="revo3-touch", default=None,
-                        help="Simulate a hand, e.g. UT2 (388 points) or UT2-DV2 (323 points)")
+    parser.add_argument("--mock", nargs="?", const="UT1", default=None,
+                        help="Simulate a hand by product code, e.g. UT1, UT1-451, UT2, UT2-323, UF1, UF2, UF3, UV1 to UV4")
     parser.add_argument("--canfd", nargs="?", const="", default=None,
                         help="Start in CANFD mode, optionally specifying the adapter port name")
     args = parser.parse_args(argv)

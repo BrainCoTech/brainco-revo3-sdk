@@ -1,7 +1,7 @@
 """Touch Sensor Shared Components
 
 Common chart widgets, constants, and utilities used across all touch sensor panels:
-- pressure_array_* piezoresistive array panels
+- UT1 array panels
 - fingertip_force_torque_* fingertip force/torque panels
 - TouchPanelRevo3 (Revo3 Tactile Arrays)
 """
@@ -177,22 +177,27 @@ class SummaryChart(QWidget):
             self.curves[sensor_idx].setVisible(visible)
 
 
+class FingerGrid(tuple):
+    """Unfolded array coordinates indexed by zero-based finger channel."""
+
+
 class HeatmapChart(QWidget):
     """2D heatmap chart for pressure/tactile array data with pyqtgraph ImageItem"""
 
     def __init__(self, module_name: str, point_count: int, color: tuple,
                  rows: int, cols: int, coord_map: list = None,
-                 cell_aspect: float = 1.0,
-                 legacy_pressure_array_palm: bool = False):
+                 cell_aspect: float = 1.0):
         super().__init__()
         self.module_name = module_name
         self.point_count = point_count
         self.color = color
         self.rows = rows
         self.cols = cols
+        self.zero_based_grid = isinstance(coord_map, FingerGrid) or (
+            module_name == "Palm" and point_count == 118 and coord_map is not None
+        )
         self.coord_map = coord_map  # list of (row, col) tuples, or None for divmod fallback
         self.cell_aspect = cell_aspect
-        self.legacy_pressure_array_palm = legacy_pressure_array_palm
         self.current_values = [0] * point_count
         self.value_unit = "force"
         self.current_max_limit = 500.0
@@ -201,6 +206,11 @@ class HeatmapChart(QWidget):
         self._last_levels = None
         self._last_text_update = 0.0
         self._setup_ui()
+
+    def _cell_text(self, i, value):
+        if self.zero_based_grid:
+            return f"#{i}  {value}"
+        return f"#{i + 1}  {value}" if self.coord_map is None else value
 
     def _get_coords(self, i: int):
         """Get (row, col) for point index i, using coord_map if available"""
@@ -235,27 +245,26 @@ class HeatmapChart(QWidget):
         self.stats_label.setStyleSheet(
             "font-size: 14px; font-family: 'Courier New'; color: #eee;"
         )
+        self.stats_label.setWordWrap(True)
         header.addWidget(self.stats_label)
         layout.addWidget(header_frame)
 
-        if self.point_count and self.coord_map is None:
+        if isinstance(self.coord_map, FingerGrid):
+            layout.addWidget(QLabel(f"指面展开示意 / Unfolded finger · #0–{self.point_count - 1}"))
+        elif self.zero_based_grid:
+            notice = QLabel(
+                "URDF 投影 · #0–117 · 31、33、104 为估算位置 / "
+                "URDF projection · estimated positions for 31, 33 and 104"
+            )
+            notice.setWordWrap(True)
+            layout.addWidget(notice)
+        elif self.point_count and self.coord_map is None:
             notice = QLabel(
                 "按通道顺序显示，网格位置不代表实际触点位置 / "
                 "The grid shows channel order only. Physical positions may differ."
             )
             notice.setWordWrap(True)
             layout.addWidget(notice)
-
-        self.palm_mapping_notice = QLabel(
-            "压阻阵列 71 点掌心空间映射尚未适配：当前仅按旧版坐标显示前 36 点，"
-            "请勿据此判断实际受压位置。\n"
-            "71-point piezoresistive-array palm mapping is not supported. Only the first 36 values "
-            "are shown at legacy coordinates; physical contact locations may differ."
-        )
-        self.palm_mapping_notice.setWordWrap(True)
-        self.palm_mapping_notice.setStyleSheet("color: #f59e0b;")
-        self.palm_mapping_notice.hide()
-        layout.addWidget(self.palm_mapping_notice)
 
         # -- Body: heatmap --
         if HAS_PYQTGRAPH and pg is not None:
@@ -312,8 +321,9 @@ class HeatmapChart(QWidget):
             for i in range(self.point_count):
                 r_idx, c_idx = self._get_coords(i)
                 if r_idx < self.rows and c_idx < self.cols:
-                    txt = pg.TextItem(str(i + 1), color='w', anchor=(0.5, 0.5))
-                    txt.setFont(pg.QtGui.QFont('Courier New', 13, pg.QtGui.QFont.Bold))
+                    initial_text = self._cell_text(i, "–") if self.zero_based_grid or self.coord_map is None else str(i + 1)
+                    txt = pg.TextItem(initial_text, color='w', anchor=(0.5, 0.5))
+                    txt.setFont(pg.QtGui.QFont('Courier New', 9 if self.zero_based_grid or self.coord_map is None else 13, pg.QtGui.QFont.Bold))
                     txt.setPos(c_idx + 0.5, r_idx + 0.5)
                     self.plot_widget.addItem(txt)
                     self.text_items.append(txt)
@@ -399,13 +409,6 @@ class HeatmapChart(QWidget):
         stats_max_limit: float = None,
     ):
         """Update heatmap with new values"""
-        self.palm_mapping_notice.setVisible(
-            self.legacy_pressure_array_palm
-            and self.module_name == "Palm"
-            and self.point_count == 36
-            and self.coord_map is not None
-            and len(values) == 71
-        )
         self.value_unit = value_unit
         self.current_max_limit = max_limit
         self.current_stats_max_limit = stats_max_limit
@@ -415,8 +418,8 @@ class HeatmapChart(QWidget):
                 self.img_item.setLookupTable(self.disabled_lut)
                 self._data_2d.fill(0.0)
                 self.img_item.setImage(self._data_2d.T, levels=(0, 100))
-                for txt in self.text_items:
-                    txt.setText("OFF")
+                for i, txt in enumerate(self.text_items):
+                    txt.setText(self._cell_text(i, "OFF"))
                     txt.setColor('#666666')
                 self._last_text_values = [None] * self.point_count
             self.stats_label.setText("Disabled")
@@ -460,9 +463,9 @@ class HeatmapChart(QWidget):
                         continue
                     self._last_text_values[i] = display_value
                     if isinstance(val, (int, float)) and abs(val - round(val)) < 0.05:
-                        txt.setText(str(int(round(val))))
+                        txt.setText(self._cell_text(i, str(int(round(val)))))
                     else:
-                        txt.setText(f"{val:.1f}")
+                        txt.setText(self._cell_text(i, f"{val:.1f}"))
                     if val > max_limit * 0.5:
                         txt.setColor('k')
                     else:
@@ -482,6 +485,9 @@ class HeatmapChart(QWidget):
             if r_idx < self.rows and c_idx < self.cols:
                 self._data_2d[r_idx, c_idx] = 0.0
         if HAS_PYQTGRAPH:
+            if self.zero_based_grid or self.coord_map is None:
+                for i, txt in enumerate(self.text_items):
+                    txt.setText(self._cell_text(i, "–"), color='w')
             self.img_item.setLookupTable(self.lut)
             self.img_item.setImage(self._data_2d.T, levels=(0, self.current_max_limit))
             if hasattr(self, "bar_item") and self.bar_item is not None:
@@ -978,6 +984,7 @@ class HpForceTorqueModuleCard(QGroupBox):
         self.fz_lbl = QLabel("Fz: +0 mN")
         self.torque_x_lbl = QLabel("Mx: +0.0000 Nm")
         self.my_lbl = QLabel("My: +0.0000 Nm")
+        self._missing = False
         self.fn_lbl = QLabel("Fn: +0 mN")
 
         for lbl in (self.fx_lbl, self.fy_lbl, self.fz_lbl, self.torque_x_lbl, self.my_lbl):
@@ -1020,6 +1027,21 @@ class HpForceTorqueModuleCard(QGroupBox):
             )
             layout.addWidget(no_points_label)
 
+    def mark_missing(self):
+        """Remove stale readings when this frame omits the fingertip."""
+        if self._missing:
+            return
+        self._missing = True
+        self.status_lbl.setText("Status: No data")
+        self.status_lbl.setStyleSheet("color: #ff9800; font-weight: bold;")
+        self.sensor_lbl.setText("Sensor: —")
+        for label in (self.fx_lbl, self.fy_lbl, self.fz_lbl, self.torque_x_lbl, self.my_lbl, self.fn_lbl):
+            label.setText(label.text().split(":")[0] + ": —")
+        self.clear_chart()
+        if self.heatmap is not None:
+            self.heatmap.clear()
+            self.heatmap.stats_label.setText("No data")
+
     def update_payload(self, mod_payload, render_visuals=True, force_text=False):
         """Update status, metrics, compass, chart, and heatmap from an fingertip_force_torque_* payload."""
         if not mod_payload:
@@ -1033,7 +1055,8 @@ class HpForceTorqueModuleCard(QGroupBox):
         fn = getattr(mod_payload, "resultant_force_mn", 0.0)
 
         now = time.monotonic()
-        if force_text or now - self._last_text_update >= TEXT_UPDATE_INTERVAL_S:
+        if self._missing or force_text or now - self._last_text_update >= TEXT_UPDATE_INTERVAL_S:
+            self._missing = False
             self._last_text_update = now
             status = getattr(mod_payload, "status", 0)
             sensor_st = getattr(mod_payload, "sensor_status", 0)

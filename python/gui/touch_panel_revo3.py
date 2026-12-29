@@ -1,7 +1,7 @@
 """Revo3 Touch Panel - For Revo3 Tactile Array devices
 
 Displays Revo3 tactile array data:
-- Summary: 42 regional force values or high_density_matrix_* module aggregates
+- Summary: 42 regional force values or 5000 series module aggregates
 - Detail: 11 tactile array modules as heatmaps
 
 Tabs:
@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from .touch_common import (
-    FINGERTIP_FORCE_TORQUE_FORCE_DISPLAY_BASELINE_MN, SummaryChart, HeatmapChart,
+    FINGERTIP_FORCE_TORQUE_FORCE_DISPLAY_BASELINE_MN, SummaryChart, HeatmapChart, FingerGrid,
     HpForceTorqueModuleCard, build_status_cards, run_async, logger
 )
 
@@ -76,10 +76,9 @@ REVO3_MODULE_COLORS = [
     (255, 100, 255), (255, 160, 230),
 ]
 
-# These counts and coordinates apply to the piezoresistive-array touch profile
+# These counts and coordinates apply to the UT1 layout
 # resolved from product identity and device metadata, not to all product codes.
-# Its palm heatmap uses the legacy 36-point layout. For 71-point palms, this
-# GUI shows only the first 36 values; the 71-point spatial map is not supported.
+# Only the 36-point palm uses this map. Show all 71 channels in order on larger palms.
 REVO3_MODULE_POINTS = {
     "Palm": 36,
     "ThumbTip": 31, "ThumbPad": 57,
@@ -92,7 +91,7 @@ REVO3_MODULE_POINTS = {
 TOUCH_RENDER_INTERVAL_MS = 16
 STATUS_UPDATE_INTERVAL_S = 0.1
 
-# pressure_array_* force display ceiling pending a confirmed physical measurement range.
+# 4000 series force display ceiling pending a confirmed physical measurement range.
 PRESSURE_ARRAY_FORCE_LIMIT_MN = 20000.0
 PRESSURE_ARRAY_ADC_MAX = 4096.0
 
@@ -221,6 +220,92 @@ REVO3_COORD_MAP["ThumbTipLeft"] = [(row, 6 - col) for row, col in REVO3_COORD_MA
 REVO3_COORD_MAP["ThumbPadLeft"] = list(REVO3_COORD_MAP["ThumbPad"])
 
 
+# brainco-description 25918b23, palm frame (mm), indexed by zero-based channel.
+# Project to row = round((98.6 - z) / 4.4), col = round((y + 28.4) / 4.6).
+# Temporary neighbor midpoints for duplicated 31/33 and missing 104 (right hand):
+# 31 (16.06, -19.21, 59.90), 33 (14.65, -28.36, 64.18), 104 (7.48, -5.79, 94.94).
+_PALM_118_RIGHT = (
+    (15, 1), (15, 2), (15, 3), (16, 4), (16, 5), (16, 7), (16, 8), (16, 9),
+    (16, 11), (14, 0), (14, 1), (14, 2), (14, 3), (13, 0), (13, 1), (13, 2),
+    (13, 3), (12, 0), (12, 1), (12, 2), (12, 3), (11, 0), (11, 1), (11, 2),
+    (11, 3), (10, 0), (10, 1), (10, 2), (10, 3), (9, 0), (9, 1), (9, 2),
+    (9, 3), (8, 0), (8, 1), (8, 2), (8, 3), (7, 0), (7, 1), (7, 2),
+    (7, 3), (6, 0), (6, 1), (6, 2), (6, 3), (5, 0), (5, 1), (5, 2),
+    (5, 3), (5, 4), (5, 5), (5, 6), (5, 7), (5, 8), (5, 9), (5, 10),
+    (5, 11), (5, 12), (5, 13), (5, 14), (4, 0), (4, 1), (4, 2), (4, 3),
+    (4, 4), (4, 5), (4, 6), (4, 7), (4, 8), (4, 9), (4, 10), (4, 11),
+    (4, 12), (4, 13), (4, 14), (3, 1), (3, 2), (3, 3), (3, 4), (3, 5),
+    (3, 6), (3, 7), (3, 8), (3, 9), (3, 10), (3, 11), (3, 12), (3, 13),
+    (3, 14), (2, 2), (2, 3), (2, 4), (2, 5), (2, 6), (2, 7), (2, 8),
+    (2, 9), (2, 10), (2, 11), (2, 12), (2, 13), (2, 14), (1, 3), (1, 4),
+    (1, 5), (1, 6), (1, 7), (1, 8), (1, 9), (1, 10), (1, 11), (0, 4),
+    (0, 5), (0, 6), (0, 7), (0, 8), (0, 9), (0, 10),
+)
+_PALM_118_LEFT = tuple((row, 14 - col) for row, col in _PALM_118_RIGHT)
+
+
+# Unfolded finger grids from brainco-description 25918b23. Rows run
+# distal to proximal. Keep the PIP pad channels above the MCP channels.
+# Each tuple is indexed by the module-local URDF ID, starting at zero.
+_FINGER_GRIDS = {
+    "ThumbTip": (9, 11, (
+        (8, 0), (8, 1), (8, 2), (8, 3), (8, 4), (8, 5), (8, 6), (8, 7), (8, 8), (8, 9), (8, 10),
+        (7, 0), (7, 1), (7, 3), (7, 4), (7, 5), (7, 6), (7, 7), (7, 9), (7, 10),
+        (6, 0), (5, 3), (5, 4), (5, 5), (5, 6), (5, 7), (6, 10),
+        (5, 0), (4, 0), (4, 3), (4, 4), (4, 5), (4, 6), (4, 7), (4, 10), (5, 10),
+        (3, 3), (3, 4), (3, 5), (3, 6), (3, 7),
+        (2, 3), (2, 4), (2, 5), (2, 6), (2, 7),
+        (1, 3), (1, 4), (1, 5), (1, 6), (1, 7),
+        (0, 3), (0, 4), (0, 5), (0, 6), (0, 7),
+    )),
+    "ThumbPad": (7, 7, (
+        (5, 0), (6, 1), (6, 2), (6, 3), (6, 4), (6, 5),
+        (3, 0), (5, 1), (5, 2), (5, 3), (5, 4), (5, 5),
+        (2, 0), (4, 1), (4, 2), (4, 3), (4, 4), (4, 5),
+        (0, 3), (0, 4), (0, 0), (0, 6),
+    )),
+    "FourFingerTip": (5, 5, (
+        (4, 0), (4, 1), (4, 2), (4, 3), (4, 4),
+        (3, 0), (3, 1), (3, 2), (3, 3), (3, 4),
+        (2, 0), (2, 1), (2, 2), (2, 3), (2, 4),
+        (1, 1), (1, 2), (1, 3), (0, 1), (0, 2), (0, 3),
+    )),
+    "FourFingerPad": (8, 6, (
+        (7, 0), (6, 0), (6, 2), (6, 3), (6, 4),
+        (5, 0), (5, 1), (5, 2), (5, 3), (5, 4),
+        (4, 0), (4, 1), (4, 2), (4, 3), (4, 4),
+        (3, 0), (3, 2), (3, 3), (3, 4),
+        (2, 0), (2, 2), (2, 3), (2, 4),
+        (0, 0), (0, 5), (0, 2), (0, 4),
+    )),
+}
+
+
+def _finger_grid(mod_key, count, side):
+    name = str(getattr(side, "name", side)).lower().split(".")[-1]
+    if mod_key == "Palm" or name not in ("left", "right", "0", "1"):
+        return None
+    key = mod_key if mod_key.startswith("Thumb") else "FourFinger" + mod_key[-3:]
+    rows, cols, coords = _FINGER_GRIDS[key]
+    if len(coords) != count:
+        return None
+    if name in ("left", "0"):
+        if key == "ThumbPad":
+            # Left PIP IDs 18–21 correspond to right IDs 20, 21, 18, 19.
+            coords = coords[:18] + coords[20:] + coords[18:20]
+        coords = tuple((row, cols - 1 - col) for row, col in coords)
+    return count, rows, cols, FingerGrid(coords)
+
+
+def _palm_118_map(side):
+    name = str(getattr(side, "name", side)).lower().split(".")[-1]
+    if name in ("left", "0"):
+        return _PALM_118_LEFT
+    if name in ("right", "1"):
+        return _PALM_118_RIGHT
+    return None
+
+
 def _get_revo3_coord_map(module_name: str):
     """Get coordinate map for a Revo3 touch module"""
     if module_name in REVO3_COORD_MAP:
@@ -307,6 +392,7 @@ class Revo3TouchSubPanel(QWidget):
         self.has_high_density_matrix_touch = False
         self.has_pressure_array_touch = False
         self._active_touch_layout = None
+        self._observed_palm_71 = False
         self._detected_touch_layout = None
         self._touch_layout_override_supported = False
         self._global_value_mode = TOUCH_VALUE_MODE_ADC
@@ -357,11 +443,11 @@ class Revo3TouchSubPanel(QWidget):
         self.layout_combo = QComboBox()
         self.layout_combo.addItems([
             "Auto",
-            "Hybrid Fingertip Force/Torque+Pressure Array",
-            "Hybrid Fingertip Force/Torque+High-Density Matrix",
+            "UF3 (36 palm points)",
+            "Force/Torque + Array (5000)",
             "Pure Fingertip Force/Torque",
-            "Pure Pressure Array",
-            "Pure High-Density Matrix",
+            "UT1 (36 palm points)",
+            "UT2",
         ])
         self.layout_combo.currentIndexChanged.connect(self._on_layout_changed)
         self.layout_combo.setEnabled(False)
@@ -586,12 +672,30 @@ class Revo3TouchSubPanel(QWidget):
         return int(index if value is None else value)
 
     def _get_module_chart_config(self, mod_key: str):
-        if self.has_high_density_matrix_touch:
-            idx = REVO3_MODULE_NAMES.index(mod_key)
-            pts = self.high_density_matrix_point_counts[idx]
+        if mod_key == "Palm" and self._observed_palm_71:
+            rows, cols = _high_density_matrix_channel_grid(71)
+            return 71, rows, cols, None
+        module_id = REVO3_MODULE_NAMES.index(mod_key)
+        layout_id = self._module_layout_id(module_id)
+        if layout_id.startswith("high_density_matrix_") or (not layout_id and self.has_high_density_matrix_touch):
+            pts = self.high_density_matrix_point_counts[module_id]
+            grid = _finger_grid(mod_key, pts, self._hand_side)
+            if grid is not None:
+                return grid
+            if mod_key == "Palm" and pts == 118:
+                coords = _palm_118_map(self._hand_side)
+                if coords is not None:
+                    return pts, 17, 15, coords
             rows, cols = _high_density_matrix_channel_grid(pts)
             return pts, rows, cols, None
         pts = REVO3_MODULE_POINTS[mod_key]
+        for module in getattr(self._active_touch_layout, "modules", ()) or ():
+            if module.module_id == module_id:
+                count = int(getattr(module, "point_count", 0) or 0)
+                if count > 0 and count != pts:
+                    rows, cols = _high_density_matrix_channel_grid(count)
+                    return count, rows, cols, None
+                break
         rows, cols = REVO3_HEATMAP_LAYOUT[mod_key]
         coord_key = mod_key
         if mod_key in ("Palm", "ThumbTip", "ThumbPad"):
@@ -717,6 +821,18 @@ class Revo3TouchSubPanel(QWidget):
             self.status_layout, names, colors, is_compact=True
         )
 
+        active_ids = self._layout_module_ids()
+        if active_ids and not self.has_fingertip_force_torque_touch:
+            summary_ids = range(11) if self.has_high_density_matrix_touch else [
+                i for i, size in enumerate((1, 3, 6, 3, 5, 3, 5, 3, 5, 3, 5)) for _ in range(size)
+            ]
+            for index, module_id in enumerate(summary_ids):
+                if module_id not in active_ids:
+                    self.sensor_cards[index].hide()
+                    self.summary_chart.set_sensor_visible(index, False)
+                    if index < len(self.summary_chart.curves):
+                        self.summary_chart.plot.plotItem.legend.removeItem(names[index])
+
     def _build_force_torque_pressure_array_layout(self):
         if sdk is None:
             return None
@@ -770,7 +886,7 @@ class Revo3TouchSubPanel(QWidget):
         required_ids = [0, 2, 4, 6, 8, 10]
         if len(counts) < 11 or any(counts[index] <= 0 for index in required_ids):
             raise RuntimeError(
-                "force-torque/high-density-matrix layout override requires confirmed point counts for palm and finger pads"
+                "force/torque + array layout override requires confirmed point counts for palm and finger pads"
             )
         fingertip_force_torque_signals = [
             sdk.TouchSignal.TouchPoint,
@@ -874,7 +990,7 @@ class Revo3TouchSubPanel(QWidget):
         counts = list(high_density_matrix_point_counts or self.high_density_matrix_point_counts or [])
         if len(counts) < 11 or any(count <= 0 for count in counts[:11]):
             raise RuntimeError(
-                "high-density-matrix layout override requires confirmed point counts for all 11 modules"
+                "UT2 layout override requires confirmed point counts for all 11 modules"
             )
         modules = []
         for i in range(11):
@@ -920,9 +1036,9 @@ class Revo3TouchSubPanel(QWidget):
                 new_layout = None
                 if index == 0:
                     new_layout = self._detected_touch_layout
-                elif index == 1:  # Hybrid Fingertip Force/Torque+Pressure Array
+                elif index == 1:  # UF3 (36 palm points)
                     new_layout = self._build_force_torque_pressure_array_layout()
-                elif index == 2:  # Hybrid Fingertip Force/Torque+High-Density Matrix
+                elif index == 2:  # Force/Torque + Array (5000)
                     high_density_matrix_counts = None
                     try:
                         raw_counts = await self.device.get_touch_module_point_counts(
@@ -936,9 +1052,9 @@ class Revo3TouchSubPanel(QWidget):
                     new_layout = self._build_force_torque_high_density_matrix_layout(high_density_matrix_counts)
                 elif index == 3:  # Pure Fingertip Force/Torque
                     new_layout = self._build_fingertip_force_torque_layout()
-                elif index == 4:  # Pure Pressure Array
+                elif index == 4:  # UT1 (36 palm points)
                     new_layout = self._build_pressure_array_layout()
-                elif index == 5:  # Pure High-Density Matrix
+                elif index == 5:  # UT2
                     high_density_matrix_counts = None
                     try:
                         raw_counts = await self.device.get_touch_module_point_counts(
@@ -1012,7 +1128,7 @@ class Revo3TouchSubPanel(QWidget):
             fingertip_force_torque_lay.addWidget(fingertip_force_torque_subtabs, 1)
             self.tabs.addTab(fingertip_force_torque_container, "🌟 Fingertip Force/Torque")
 
-            # 2. Tab: "🗺️ Pressure Array/High-Density Matrix" -> 6 Modules (Palm + 5 Pads) in Sub-Tabs
+            # 2. Tab: "🗺️ Array" -> 6 Modules (Palm + 5 Pads) in Sub-Tabs
             array_container = QWidget()
             array_lay = QVBoxLayout(array_container)
             array_lay.setContentsMargins(4, 4, 4, 4)
@@ -1037,9 +1153,6 @@ class Revo3TouchSubPanel(QWidget):
                     cols,
                     coord_map=coord_map,
                     cell_aspect=1.0,
-                    legacy_pressure_array_palm=(
-                        self.has_pressure_array_touch and mod_key == "Palm"
-                    ),
                 )
                 self.detail_charts[mod_idx] = chart
 
@@ -1052,7 +1165,7 @@ class Revo3TouchSubPanel(QWidget):
                 array_subtabs.addTab(card_widget, tab_title)
 
             array_lay.addWidget(array_subtabs, 1)
-            array_tab_title = "🗺️ Pressure Array" if self.has_pressure_array_touch else ("🗺️ High-Density Matrix" if self.has_high_density_matrix_touch else "🗺️ Array")
+            array_tab_title = "🗺️ Array"
             self.tabs.addTab(array_container, array_tab_title)
             return
 
@@ -1095,7 +1208,11 @@ class Revo3TouchSubPanel(QWidget):
             ("Pinky", "👆", [(9, "Pinky Tip", "PinkyTip"), (10, "Pinky Pad", "PinkyPad")]),
         ]
 
+        active_ids = self._layout_module_ids()
         for group_name, icon, modules in revo3_finger_groups:
+            modules = [item for item in modules if item[0] in active_ids]
+            if not modules:
+                continue
             if len(modules) == 1:
                 mod_idx, name, mod_key = modules[0]
                 color = REVO3_MODULE_COLORS[mod_idx]
@@ -1108,9 +1225,6 @@ class Revo3TouchSubPanel(QWidget):
                     cols,
                     coord_map=coord_map,
                     cell_aspect=1.0,
-                    legacy_pressure_array_palm=(
-                        self.has_pressure_array_touch and mod_key == "Palm"
-                    ),
                 )
                 self.detail_charts[mod_idx] = chart
 
@@ -1238,7 +1352,7 @@ class Revo3TouchSubPanel(QWidget):
         if observed_counts == self.high_density_matrix_point_counts:
             return
         self.high_density_matrix_point_counts = observed_counts
-        logger.info(f"high_density_matrix_* touch point counts synchronized from frame: {observed_counts}")
+        logger.info(f"5000 series touch point counts synchronized from frame: {observed_counts}")
         self._rebuild_status_cards()
         self._rebuild_detail_tabs()
         self._refresh_detail_chart_units()
@@ -1283,13 +1397,10 @@ class Revo3TouchSubPanel(QWidget):
 
         ft_modules_by_id = {}
         force_torque_modules = list(getattr(revo3_data, "force_torque_modules", []) or [])
-        if force_torque_modules:
+        if force_torque_modules or self.has_fingertip_force_torque_touch:
             for idx, m in enumerate(force_torque_modules):
                 mid = int(getattr(m, "module_id", idx * 2 + 1 if self.is_hybrid else idx))
                 ft_modules_by_id[mid] = m
-                # Keep the positional alias only as a legacy fallback. Never let
-                # it overwrite an explicit public module ID such as 1/3/5/7/9.
-                ft_modules_by_id.setdefault(idx, m)
 
             if not self.is_hybrid:
                 slot_count = len(self.fingertip_force_torque_force_torque_cards)
@@ -1304,16 +1415,20 @@ class Revo3TouchSubPanel(QWidget):
                         bar_max = max(int(FINGERTIP_FORCE_TORQUE_FORCE_DISPLAY_BASELINE_MN), int(val * 1.1))
                         self.sensor_bars[idx].setRange(0, bar_max)
                         self.sensor_bars[idx].setValue(int(min(val, float(bar_max))))
-                        self.sensor_labels[idx].setText(f"Fn:{val:+.1f}mN")
+                        self.sensor_labels[idx].setText(
+                            f"Fn:{val:+.1f}mN" if idx in ft_modules_by_id else "No data"
+                        )
 
             # Update 5 Fingertip Force/Torque cards on Tab 1
             for idx, card in enumerate(self.fingertip_force_torque_force_torque_cards):
                 lookup_id = idx * 2 + 1 if self.is_hybrid else idx
                 m = ft_modules_by_id.get(lookup_id)
-                if card is not None and m is not None:
+                if card is not None and m is None:
+                    card.mark_missing()
+                elif card is not None:
                     card.update_payload(
                         m,
-                        render_visuals=card.isVisible(),
+                        render_visuals=force or card.isVisible(),
                         force_text=force,
                     )
                 if summary_visible and idx < len(self.summary_compasses) and self.summary_compasses[idx] is not None:
@@ -1333,6 +1448,14 @@ class Revo3TouchSubPanel(QWidget):
                 return
 
         modules = getattr(revo3_data, 'modules', []) or []
+        # Older layouts can still declare 36 points when the frame contains 71.
+        if (self.has_pressure_array_touch and modules and len(modules[0] or []) == 71
+                and self.detail_charts[0] is not None and self.detail_charts[0].point_count == 36):
+            self._observed_palm_71 = True
+            previous_tab = self.tabs.currentIndex()
+            self._rebuild_detail_tabs()
+            self._refresh_detail_chart_units()
+            self.tabs.setCurrentIndex(previous_tab)
         summary = list(getattr(revo3_data, "summary_values", []) or [])
         self._sync_high_density_matrix_point_counts_from_frame(modules)
 
@@ -1524,7 +1647,7 @@ class Revo3TouchSubPanel(QWidget):
             if self.tabs.count() > 1:
                 self.tabs.setTabText(1, "🌟 Fingertip Force/Torque")
             if self.tabs.count() > 2:
-                array_tab_title = "🗺️ Pressure Array" if self.has_pressure_array_touch else ("🗺️ High-Density Matrix" if self.has_high_density_matrix_touch else "🗺️ Array")
+                array_tab_title = "🗺️ Array"
                 self.tabs.setTabText(2, array_tab_title)
         elif self.has_fingertip_force_torque_touch:
             fingertip_force_torque_tab_names = [
@@ -1634,7 +1757,7 @@ class Revo3TouchSubPanel(QWidget):
         self.value_mode_label.setText(tr(label_key))
         self.read_output_mode_btn.setText(tr(button_key))
         tooltip = (
-            "仅适用于 Pressure Array 手掌和指腹；Fingertip Force/Torque 指尖不支持 ADC/Force 数值模式"
+            "仅适用于 阵列手掌和指腹；Fingertip Force/Torque 指尖不支持 ADC/Force 数值模式"
             if pressure_array_only
             else "读取支持数值模式配置的触觉模块"
         )
@@ -1812,7 +1935,7 @@ class Revo3TouchSubPanel(QWidget):
 
     def _high_density_matrix_force_limit_raw(self, module_id):
         if not 0 <= module_id < len(HIGH_DENSITY_MATRIX_FORCE_LIMITS_RAW):
-            raise IndexError(f"high_density_matrix_* module ID {module_id} is out of range")
+            raise IndexError(f"5000 series module ID {module_id} is out of range")
 
         side = self._hand_side
         side_name = str(getattr(side, "name", side) or "").lower()
@@ -1872,7 +1995,7 @@ class Revo3TouchSubPanel(QWidget):
         if not self.device:
             return
         if not self.has_high_density_matrix_touch:
-            logger.info("pressure_array_* touch does not support tare cancellation; ignoring request.")
+            logger.info("4000 series touch does not support tare cancellation; ignoring request.")
             return
         logger.info("Canceling global touch sensor zero drift...")
         try:
@@ -1933,8 +2056,11 @@ class Revo3TouchSubPanel(QWidget):
     def _restart_touch(self):
         if not self.device or not hasattr(self.device, "restart_touch_modules"):
             return
-        logger.info("Restarting supported high_density_matrix_* touch modules")
+        logger.info("Restarting supported 5000 series touch modules")
         run_async(lambda: self.device.restart_touch_modules(self.slave_id))
+
+    def _layout_module_ids(self):
+        return {m.module_id for m in getattr(self._active_touch_layout, "modules", ()) or ()}
 
     def _module_layout_id(self, module_id):
         for module in list(getattr(self._active_touch_layout, "modules", []) or []):
@@ -1998,8 +2124,7 @@ class Revo3TouchSubPanel(QWidget):
 
         # Zero tare for the current module only.
         module_layout_id = self._module_layout_id(mod_idx)
-        module_family = "Pressure Array" if module_layout_id.startswith("pressure_array_") else "High-Density Matrix"
-        tare_btn = QPushButton(f"当前 {module_family} 模块清零")
+        tare_btn = QPushButton("当前阵列模块清零")
         tare_btn.setToolTip(f"仅校准当前模块：{mod_name}")
         tare_btn.clicked.connect(lambda: self._on_module_tare(mod_idx))
         layout.addWidget(tare_btn)
@@ -2055,7 +2180,7 @@ class Revo3TouchSubPanel(QWidget):
     def _on_module_restart(self, mod_idx):
         if not self.device or not self._module_layout_id(mod_idx).startswith("high_density_matrix_"):
             return
-        logger.info(f"Restarting high_density_matrix_* touch module {mod_idx}")
+        logger.info(f"Restarting 5000 series touch module {mod_idx}")
         run_async(lambda: self.device.restart_touch_module(self.slave_id, mod_idx))
 
     def _on_module_mode_change(self, mod_idx, mode_idx):
@@ -2205,6 +2330,7 @@ class Revo3TouchSubPanel(QWidget):
 
             modules = getattr(layout, "modules", []) or []
             self._active_touch_layout = layout
+            self._observed_palm_71 = False
             if self._detected_touch_layout is None and layout is not None:
                 self._detected_touch_layout = layout
             layout_ids = [str(getattr(m, "layout_id", "")) for m in modules]
@@ -2212,7 +2338,7 @@ class Revo3TouchSubPanel(QWidget):
             # These flags describe the SDK-resolved (or explicitly overridden)
             # layout, not a separate product detector. The SDK resolves known
             # product codes to touch profiles and reads runtime array sizes.
-            self.has_fingertip_force_torque_touch = any(lid.startswith("fingertip_force_torque_") for lid in layout_ids)
+            self.has_fingertip_force_torque_touch = any(lid == "fingertip_force_torque" or lid.startswith("fingertip_force_torque_") for lid in layout_ids)
             self.has_high_density_matrix_touch = any(lid.startswith("high_density_matrix_") for lid in layout_ids)
             if self.has_high_density_matrix_touch:
                 counts = {
@@ -2293,7 +2419,11 @@ class Revo3TouchSubPanel(QWidget):
 
             if hasattr(self, "layout_combo") and self.layout_combo is not None:
                 self.layout_combo.blockSignals(True)
-                if self.is_hybrid:
+                if self._layout_module_ids() == {0, 2, 4, 6, 8, 10} or (
+                    self.has_pressure_array_touch and self._get_module_chart_config("Palm")[0] != 36
+                ):
+                    self.layout_combo.setCurrentIndex(0)
+                elif self.is_hybrid:
                     if self.has_pressure_array_touch:
                         self.layout_combo.setCurrentIndex(1)
                     elif self.has_high_density_matrix_touch:
@@ -2402,7 +2532,7 @@ class Revo3TouchSubPanel(QWidget):
                     self.read_mode_combo.blockSignals(False)
                 self._refresh_detail_chart_units()
             except Exception as e:
-                logger.error(f"Failed to read pressure_array_* touch read mode: {e}")
+                logger.error(f"Failed to read 4000 series touch read mode: {e}")
 
         if self.has_pressure_array_touch or self.has_high_density_matrix_touch:
             await self._fetch_high_density_matrix_output_mode()
@@ -2438,29 +2568,28 @@ class Revo3TouchSubPanel(QWidget):
                     self.high_density_matrix_module_sns = [sn if sn else "" for sn in raw_sns]
                 logger.info(f"Touch module SNs: {self.high_density_matrix_module_sns}")
         except Exception as e:
-            logger.error(f"Failed to read high_density_matrix_* touch module SNs: {e}")
+            logger.error(f"Failed to read 5000 series touch module SNs: {e}")
 
     async def _fetch_high_density_matrix_point_counts(self, rebuild_tabs=False):
         try:
             raw_counts = []
             if hasattr(self.device, "get_touch_module_point_counts"):
                 raw_counts = await self.device.get_touch_module_point_counts(self.slave_id)
-                if not raw_counts or not all(count > 0 for count in raw_counts):
+                counts = self._high_density_matrix_values_by_public_module_id(raw_counts, 0)
+                if not raw_counts or any(counts[m.module_id] <= 0 for m in self._high_density_matrix_modules()):
                     raise RuntimeError(
-                        "high_density_matrix_* touch point counts must contain one positive value per high_density_matrix_* module"
+                        "5000 series touch point counts must contain one positive value per 5000 series module"
                     )
-                self.high_density_matrix_point_counts = self._high_density_matrix_values_by_public_module_id(
-                    raw_counts, 0
-                )
+                self.high_density_matrix_point_counts = counts
                 self._high_density_matrix_frame_counts_synced = True
-                logger.info(f"high_density_matrix_* touch point counts: {self.high_density_matrix_point_counts}")
+                logger.info(f"5000 series touch point counts: {self.high_density_matrix_point_counts}")
                 if rebuild_tabs:
                     self._rebuild_status_cards()
                     self._rebuild_detail_tabs()
                     self._refresh_detail_chart_units()
             return raw_counts
         except Exception as e:
-            logger.error(f"Failed to read high_density_matrix_* touch point counts: {e}")
+            logger.error(f"Failed to read 5000 series touch point counts: {e}")
             return []
 
     async def _fetch_high_density_matrix_output_mode(self):
@@ -2496,13 +2625,13 @@ class Revo3TouchSubPanel(QWidget):
                 if self.has_high_density_matrix_touch:
                     await self._refresh_active_tab_high_density_matrix_modes()
         except Exception as e:
-            logger.error(f"Failed to read high_density_matrix_* touch value mode: {e}")
+            logger.error(f"Failed to read 5000 series touch value mode: {e}")
 
     async def _fetch_high_density_matrix_tare_statuses(self):
         try:
             if hasattr(self.device, "get_touch_tare_status"):
                 status = await self.device.get_touch_tare_status(self.slave_id)
-                logger.info(f"high_density_matrix_* touch tare status: {int(status)}")
+                logger.info(f"5000 series touch tare status: {int(status)}")
 
             # Read all 11 modules' tare statuses in one Modbus pass
             if hasattr(self.device, "get_touch_module_tare_statuses"):
@@ -2522,7 +2651,7 @@ class Revo3TouchSubPanel(QWidget):
                             color = "#FF3333"
                         lbl.setText(f"Zero Status: <span style='color:{color}; font-weight:bold;'>{st_str}</span>")
         except Exception as e:
-            logger.error(f"Failed to read high_density_matrix_* touch tare status: {e}")
+            logger.error(f"Failed to read 5000 series touch tare status: {e}")
 
     async def _fetch_high_density_matrix_settings(self):
         try:
@@ -2534,7 +2663,7 @@ class Revo3TouchSubPanel(QWidget):
             # Refresh active tab modes to keep UI dropdowns in sync immediately
             await self._refresh_active_tab_high_density_matrix_modes()
         except Exception as e:
-            logger.error(f"Failed to read high_density_matrix_* touch settings: {e}")
+            logger.error(f"Failed to read 5000 series touch settings: {e}")
 
     def set_device(self, device, slave_id, device_info=None, shared_data=None):
         self.device = device
@@ -2550,6 +2679,7 @@ class Revo3TouchSubPanel(QWidget):
         self.has_pressure_array_touch = False
         self.is_hybrid = False
         self._active_touch_layout = None
+        self._observed_palm_71 = False
         self._detected_touch_layout = None
         self._global_value_mode = TOUCH_VALUE_MODE_ADC
         self._touch_layout_override_supported = bool(
@@ -2586,6 +2716,7 @@ class Revo3TouchSubPanel(QWidget):
         self.has_high_density_matrix_touch = False
         self.has_pressure_array_touch = False
         self._active_touch_layout = None
+        self._observed_palm_71 = False
         self._detected_touch_layout = None
         self._global_value_mode = TOUCH_VALUE_MODE_ADC
         self._touch_layout_override_supported = False

@@ -59,7 +59,21 @@ python python/gui/main.py --mock uf1
 
 `--mock` is for GUI debugging without hardware. Use a canonical three-character product code such as `UB1`, `UT1`, `UT2`, `UF1`, `PB1`, `PT1`, `DB1`, or `DT1`.
 
-Use `--mock UT2` for DV3 (118 palm points, 388 total) or `--mock UT2-DV2` for the older DV2 layout (53 palm points, 323 total). `UT2-DV2` selects a mock layout only. The product code remains `UT2`. Both grids follow channel order and do not represent physical contact locations.
+| Mock option | Palm points | Simulated main-link data |
+| --- | ---: | --- |
+| `--mock UT1` / `--mock UT1-451` | 36 / 71 | Tips, pads and palm, 416 / 451 points |
+| `--mock UT2` / `--mock UT2-323` | 118 / 53 | Tips, pads and palm, 388 / 323 points |
+| `--mock UF1` | None | Force, torque and resultant force on five fingertips |
+| `--mock UF2` | 71 | Fingertip force, torque and resultant force, plus 336 pad and palm points |
+| `--mock UF3` | 71 | UF2 signals plus 48 points per tip, 576 points total |
+| `--mock UV1` / `--mock UV2` | 71 | Pads and palm, 336 points |
+| `--mock UV3` / `--mock UV4` | 118 | Pads and palm, 248 points |
+
+Numeric suffixes select a mock layout only. Independent vision-tactile fingertips are excluded. UV5, UV6, PT1 and DT1 generate no mock main-link touch data. For connected devices, use the modules and counts returned by the SDK.
+
+With a known hand side, the 118-point palm on UT2, UV3 and UV4 uses a mirrored left/right URDF projection. Labels #0–117 match the URDF IDs. Positions 31, 33 and 104 are estimated from adjacent points. The 53-point palm uses channel order.
+
+The five UT2 tips and all five pads on UT2, UV3 and UV4 use unfolded diagrams based on the left and right URDFs. Each module starts at #0. Spacing is schematic. If the hand side is unknown, these modules and the 118-point palm use channel order. Each UF3 tip also shows 48 points in channel order.
 
 The touch panel uses the SDK-provided `hand.touch.layout` to display available modules and signals without identifying the product again. If the layout is unavailable, it does not guess register mappings or physical coordinates.
 
@@ -67,7 +81,7 @@ For `fingertip_force_torque`, the GUI shows force, torque, resultant force, stat
 
 ## Known Touch Display Limitations
 
-The piezoresistive-array palm heatmap still uses legacy 36-point coordinates. For a 71-point palm, the GUI displays only the first 36 values at those coordinates and shows a notice; do not use this view to infer physical contact locations. The 71-point spatial mapping is not supported yet. This display limitation does not affect the SDK's ability to read all 71 values.
+The 36-point palm uses left/right coordinates. When the SDK returns 71 palm values, the GUI displays all 71 in channel order. Grid positions do not represent contact locations.
 
 ## Logs and Diagnostics
 

@@ -947,7 +947,7 @@ class GuiHandAdapter:
             )
             serial_number = mapped[int(module)]
             if serial_number is None:
-                raise ValueError(f"module {module} is not an high_density_matrix_* touch module")
+                raise ValueError(f"module {module} is not a 5000 series touch module")
             return serial_number
         return serial_numbers[int(module)]
 

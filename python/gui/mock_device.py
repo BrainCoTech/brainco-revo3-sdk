@@ -4,6 +4,7 @@ import math
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -70,6 +71,7 @@ class MockDeviceInfo:
     serial_number: str
     firmware_version: str
     hardware_revision: str
+    product_code: str | None = None
 
 class MockRevo3SystemStatus:
     def __init__(self, tick: float = 0.0):
@@ -105,14 +107,11 @@ class MockRevo3TouchData:
         pressure_array_value_mode: int = 2,
         matrix_counts=None,
     ):
-        physical_sizes = (
-            (matrix_counts if matrix_counts is not None else HIGH_DENSITY_MATRIX_TOUCH_POINT_COUNTS)
-            if is_mx
-            else [36, 31, 57, 21, 52, 21, 52, 21, 52, 21, 52]
-        )
+        module_sizes = matrix_counts
+        if module_sizes is None:
+            module_sizes = HIGH_DENSITY_MATRIX_TOUCH_POINT_COUNTS if is_mx else [36, 31, 57, 21, 52, 21, 52, 21, 52, 21, 52]
         high_density_matrix_modes = list(high_density_matrix_modes or [2] * 11)
-        module_sizes = physical_sizes
-        
+
         force_summary_val = int(
             _sdk_enum_member(
                 "TouchReadMode",
@@ -171,13 +170,29 @@ class MockHand:
 
     def __init__(self, mock_type=None):
         profile = (mock_type or "ut1").lower()
-        self.mock_type = "ut2" if profile == "ut2-dv2" else profile
-        self.matrix_counts = HIGH_DENSITY_MATRIX_TOUCH_POINT_COUNTS.copy()
-        if profile == "ut2":
-            self.matrix_counts[0] = 118
+        self.mock_type = {
+            "revo3-touch": "ut1", "ut1-451": "ut1",
+            "ut2-323": "ut2", "ut2-dv2": "ut2",
+        }.get(profile, profile)
+        # Keep physical slots stable even when only the palm and pads are present.
+        self.matrix_counts = [0] * 11
+        if self.mock_type == "ut1":
+            self.matrix_counts = [71 if profile == "ut1-451" else 36, 31, 57] + [21, 52] * 4
+        elif self.mock_type == "ut2":
+            self.matrix_counts = HIGH_DENSITY_MATRIX_TOUCH_POINT_COUNTS.copy()
+            if profile == "ut2":
+                self.matrix_counts[0] = 118
+        elif self.mock_type in ("uv3", "uv4"):
+            self.matrix_counts = [118, 0, 22] + [0, 27] * 4
+        elif self.mock_type in ("uv1", "uv2", "uf2", "uf3"):
+            self.matrix_counts = [71, 0, 57] + [0, 52] * 4
+        self.force_tip_ids = {
+            "uf1": range(5), "uf2": range(1, 11, 2), "uf3": range(1, 11, 2),
+        }.get(self.mock_type, ())
+        self.module_mask = sum(1 << i for i, n in enumerate(self.matrix_counts) if n or i in self.force_tip_ids)
         self.model = mock_model(self.mock_type)
         self.supports_touch = self.mock_type in {
-            "ut1", "ut2", "uf1", "uf2", "uf3", "uv1", "uv2", "uv3", "uv4", "pt1", "dt1"
+            "ut1", "ut2", "uf1", "uf2", "uf3", "uv1", "uv2", "uv3", "uv4"
         }
         self.has_high_density_matrix_touch = self.mock_type in {"ut2", "uv3", "uv4"}
         self.is_fingertip_force_torque_touch = self.mock_type in {"uf1", "uf2", "uf3"}
@@ -198,7 +213,7 @@ class MockHand:
             "use_broadcast_id": False,
             "auto_clear_motor_faults": False,
             "touch_read_mode": 0,
-            "touch_modules_enabled": 0x7FF,
+            "touch_modules_enabled": self.module_mask,
         }
         self.joint_protect_currents = [1200.0] * REVO3_ULTRA_JOINT_COUNT
         self.max_continuous_current = 1000.0
@@ -206,7 +221,7 @@ class MockHand:
         self.joint_speed_limits = [(0.0, 360.0)] * REVO3_ULTRA_JOINT_COUNT
 
     def _device_info(self):
-        hand = getattr(_sdk_attr("HandSide", None), "Right", 0)
+        hand = getattr(_sdk_attr("HandSide", None), "Right", 1)
         return MockDeviceInfo(
             model=self.model,
             hand_side=hand,
@@ -217,6 +232,7 @@ class MockHand:
             ),
             firmware_version="mock-3.0.0",
             hardware_revision="mock-hw-1.0",
+            product_code=self.mock_type.upper() if len(self.mock_type) == 3 else None,
         )
 
     def _status(self):
@@ -242,28 +258,21 @@ class MockHand:
             def __init__(self, modules):
                 self.modules = modules
 
-        if not self.supports_touch:
-            modules = []
-        elif self.has_high_density_matrix_touch:
-            modules = []
-            for i, count in enumerate(self.matrix_counts):
-                region = "palm" if i == 0 else "fingertip" if i % 2 else "finger_pad"
-                modules.append(MockTouchModule(f"high_density_matrix_{region}_{count}", i, count))
-        elif self.is_fingertip_force_torque_touch:
-            force_torque_only = self.mock_type == "uf1"
-            layout_id = "fingertip_force_torque" if force_torque_only else "fingertip_force_torque_48"
-            point_count = 0 if force_torque_only else 48
-            modules = [
-                MockTouchModule(layout_id, i, point_count)
-                for i in range(5)
-            ]
-        else:
-            modules = [
-                MockTouchModule(f"pressure_array_module_{i}", i, count)
-                for i, count in enumerate(
-                    [36, 31, 57, 21, 52, 21, 52, 21, 52, 21, 52]
-                )
-            ]
+        modules = []
+        family = "high_density_matrix" if self.has_high_density_matrix_touch else "pressure_array"
+        for i, count in enumerate(self.matrix_counts):
+            if i in self.force_tip_ids:
+                points = 48 if self.mock_type == "uf3" else 0
+                layout_id = "fingertip_force_torque_48" if points else "fingertip_force_torque"
+                modules.append(MockTouchModule(layout_id, i, points))
+            elif count:
+                if i == 0:
+                    region = "palm"
+                elif i <= 2 and not self.has_high_density_matrix_touch:
+                    region = "thumb_tip" if i == 1 else "thumb_pad"
+                else:
+                    region = "fingertip" if i % 2 else "finger_pad"
+                modules.append(MockTouchModule(f"{family}_{region}_{count}", i, count))
         return MockTouchLayout(modules)
 
     async def get_touch_layout(self, _slave_id=None):
@@ -513,14 +522,35 @@ class MockHand:
             self.flags.get(f"touch_value_mode_{module_id}", global_mode)
             for module_id in range(11)
         ]
-        return MockRevo3TouchData(
-            time.time() - self.start_time,
+        tick = time.time() - self.start_time
+        frame = MockRevo3TouchData(
+            tick,
             read_mode=read_mode,
             is_mx=self.has_high_density_matrix_touch,
             high_density_matrix_modes=high_density_matrix_modes,
             pressure_array_value_mode=global_mode,
             matrix_counts=self.matrix_counts,
         )
+        frame.force_torque_modules = []
+        for finger, module_id in enumerate(self.force_tip_ids):
+            phase = tick + finger
+            fx, fy, fz = 80 * math.sin(phase), 80 * math.cos(phase), 250 + 100 * math.sin(phase)
+            points = [int(128 + 100 * math.sin(phase + i)) for i in range(48)] if self.mock_type == "uf3" else []
+            frame.modules[module_id] = points
+            frame.force_torque_modules.append(SimpleNamespace(
+                module_id=module_id, region_index=finger, status=1, sensor_status=0,
+                fx=fx, fy=fy, fz=fz, mx=fy * 0.1, my=-fx * 0.1,
+                resultant_force_mn=math.hypot(fx, fy, fz), points=points,
+            ))
+        if self.mock_type == "uf1":
+            frame.summary_values = [m.resultant_force_mn for m in frame.force_torque_modules]
+        elif self.mock_type in ("uv1", "uv2", "uf2", "uf3"):
+            # Keep the summary indices aligned with the 42-region plots.
+            for start in (1, 10, 18, 26, 34):
+                frame.summary_values[start:start + 3] = [0] * 3
+        elif not self.supports_touch or self.mock_type in ("uv3", "uv4"):
+            frame.summary_values = []
+        return frame
 
     async def get_touch_read_mode(self, _slave_id):
         return self.flags.get("touch_read_mode", 0)
@@ -533,7 +563,7 @@ class MockHand:
         return self.flags.get("touch_modules_enabled", 0x7FF)
 
     async def set_all_touch_modules_enabled(self, _slave_id, enabled_mask):
-        self.flags["touch_modules_enabled"] = int(enabled_mask)
+        self.flags["touch_modules_enabled"] = int(enabled_mask) & self.module_mask
         return True
 
     async def get_touch_module_enabled(self, _slave_id, module_id):
@@ -546,7 +576,7 @@ class MockHand:
             mask |= (1 << int(module_id))
         else:
             mask &= ~(1 << int(module_id))
-        self.flags["touch_modules_enabled"] = mask
+        self.flags["touch_modules_enabled"] = mask & self.module_mask
         return True
 
     async def calibrate_touch_zero(self, _slave_id):
