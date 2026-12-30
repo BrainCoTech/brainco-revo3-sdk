@@ -1,4 +1,4 @@
-#include "revo3_ethercat.hpp"
+#include "revo3_control.hpp"
 #include "../../../common/revo3_mit_plan.hpp"
 
 #include <algorithm>
@@ -47,7 +47,10 @@ volatile std::sig_atomic_t running = 1;
 void stop(int) { running = 0; }
 
 std::uint16_t parse_u16(const char *text) {
-  const unsigned long value = std::stoul(text, nullptr, 0);
+  std::size_t end = 0;
+  const unsigned long value = std::stoul(text, &end, 0);
+  if (text[end] != '\0')
+    throw std::invalid_argument("expected an unsigned integer");
   if (value > std::numeric_limits<std::uint16_t>::max()) {
     throw std::out_of_range("value exceeds uint16 range");
   }
@@ -60,6 +63,7 @@ void usage(const char *program) {
             << "       [--mit-plan joint position kp kd duration repeat]\n"
             << "       [--mit-plan-all [position kp kd duration repeat]]\n"
             << "       [--frequency hz] [--dc] [--no-touch-pdo] [--op-timeout ms]\n"
+            << "       [--source-hz hz] [--timeout-ms ms]\n"
             << "       [--realtime [priority]]\n";
 }
 
@@ -76,6 +80,8 @@ int main(int argc, char **argv) {
   bool frequency_requested = false;
   unsigned int frequency_hz = kDefaultFrequencyHz;
   unsigned int op_timeout_ms = kDefaultOpTimeoutMs;
+  unsigned int source_hz = 0;
+  unsigned int timeout_ms = 0;
   int realtime_priority = kDefaultRealtimePriority;
   std::uint16_t joint = 0;
   std::uint16_t target_position = 0;
@@ -131,6 +137,13 @@ int main(int argc, char **argv) {
           plan_repeat_count = std::stoul(argv[arg++], nullptr, 0);
         }
         plan_all_requested = true;
+      } else if (option == "--source-hz" || option == "--timeout-ms") {
+        if (arg >= argc)
+          throw std::invalid_argument("missing control timing value");
+        const auto value = parse_u16(argv[arg++]);
+        if (!value)
+          throw std::invalid_argument("control timing must be positive");
+        (option == "--source-hz" ? source_hz : timeout_ms) = value;
       } else if (option == "--frequency") {
         if (arg >= argc) {
           usage(argv[0]);
@@ -188,6 +201,20 @@ int main(int argc, char **argv) {
     return 2;
   }
 
+  if ((!motion_mode_count && (source_hz || timeout_ms)) || source_hz > frequency_hz) {
+    std::cerr << "Control timing requires motion and source Hz <= PDO Hz\n";
+    return 2;
+  }
+  const std::uint64_t period_ns = kNanosecondsPerSecond / frequency_hz;
+  const auto source_period_ns = kNanosecondsPerSecond / (source_hz ? source_hz : frequency_hz);
+  const auto timeout_ns = timeout_ms ? timeout_ms * (kNanosecondsPerSecond / 1000)
+                                     : std::max(kNanosecondsPerSecond / 10, 3 * source_period_ns);
+  const auto longest_gap_ns = ((source_period_ns + period_ns - 1) / period_ns) * period_ns;
+  if (timeout_ns <= longest_gap_ns) {
+    std::cerr << "Timeout must exceed the longest scheduled source interval\n";
+    return 2;
+  }
+
   auto pdo_layout = revo3::ethercat::default_pdo_layout();
   pdo_layout.has_touch_pdo = touch_pdo_enabled;
   revo3::ethercat::Master master(slave_position, 0, pdo_layout);
@@ -208,11 +235,28 @@ int main(int argc, char **argv) {
     std::cerr << error << '\n';
     return 1;
   }
-  const std::uint64_t period_ns = kNanosecondsPerSecond / frequency_hz;
   if (!master.wait_for_operational(op_timeout_ms, period_ns, &error)) {
     std::cerr << error << '\n';
     return 1;
   }
+
+  revo3::ethercat::PdoControl control;
+  // The last warm-up datagram may still be on the wire when OP is reported.
+  const auto initial_time = revo3::ethercat::monotonic_time_ns() + period_ns;
+  revo3::ethercat::sleep_until_monotonic_ns(initial_time);
+  if (!master.controlled_cycle(control, initial_time, period_ns) ||
+      !control.cycle_state().bus.valid()) {
+    const auto bus = control.cycle_state().bus;
+    std::cerr << "Expected OP and complete WKC before control: OP="
+              << bus.operational << " WKC=" << bus.wkc << '\n';
+    return 1;
+  }
+  auto target = master.command();
+  const auto source = command_requested ? "command" : "mit-plan";
+  const auto owner = motion_mode_count
+      ? control.acquire(source, revo3::ethercat::monotonic_time_ns(), timeout_ns) : 0;
+  if (motion_mode_count && !owner)
+    return 1;
 
   std::signal(SIGINT, stop);
   std::signal(SIGTERM, stop);
@@ -246,7 +290,7 @@ int main(int argc, char **argv) {
   auto plan_finished_at = std::chrono::steady_clock::time_point{};
   revo3::examples::MitPlanSample plan_sample{};
   if (plan_requested) {
-    const std::uint16_t initial_position = master.command().position_raw[joint];
+    const std::uint16_t initial_position = target.position_raw[joint];
     active_joints = {joint};
     plans.emplace_back(initial_position, target_position, plan_duration_seconds,
                        plan_repeat_count);
@@ -258,7 +302,7 @@ int main(int argc, char **argv) {
   } else if (plan_all_requested) {
     active_joints = plan_groups.front().joints;
     for (const auto active_joint : active_joints) {
-      plans.emplace_back(master.command().position_raw[active_joint], target_position,
+      plans.emplace_back(target.position_raw[active_joint], target_position,
                          plan_duration_seconds, plan_repeat_count);
     }
     std::cout << "MIT plan all: target=" << target_position
@@ -271,21 +315,27 @@ int main(int argc, char **argv) {
 
   std::uint64_t next_wakeup_ns = revo3::ethercat::monotonic_time_ns();
   std::uint64_t cycles = 0;
-  bool command_applied = false;
+  auto next_source_ns = next_wakeup_ns + period_ns;
+  int result = 0;
   while (running) {
     next_wakeup_ns += period_ns;
     revo3::ethercat::sleep_until_monotonic_ns(next_wakeup_ns);
-    if (command_requested && master.outputs_initialized() && !command_applied) {
+    const auto now = revo3::ethercat::monotonic_time_ns();
+    if (!running)
+      break;
+    if (now >= next_wakeup_ns + period_ns)
+      next_wakeup_ns = now;
+    const bool update = owner && (!source_hz || next_wakeup_ns >= next_source_ns);
+    if (command_requested && update) {
       // EtherCAT PDO raw command scaling:
       // - Target Position: value * 100 in degrees (e.g., 15000 represents 150.0 deg)
       // - Stiffness Kp: value * 100 (e.g., 200 represents Kp=2.0)
       // - Damping Kd: value * 100 (e.g., 25 represents Kd=0.25)
-      master.command().position_raw[joint] = target_position;
-      master.command().kp_raw[joint] = kp;
-      master.command().kd_raw[joint] = kd;
-      command_applied = true;
+      target.position_raw[joint] = target_position;
+      target.kp_raw[joint] = kp;
+      target.kd_raw[joint] = kd;
     }
-    if (!plans.empty()) {
+    if (update && !plans.empty()) {
       const double elapsed = std::chrono::duration<double>(
                                  std::chrono::steady_clock::now() - group_start)
                                  .count();
@@ -293,24 +343,24 @@ int main(int argc, char **argv) {
       for (std::size_t i = 0; i < active_joints.size(); ++i) {
         plan_sample = plans[i].sample(elapsed);
         const auto active_joint = active_joints[i];
-        master.command().position_raw[active_joint] =
+        target.position_raw[active_joint] =
             static_cast<std::uint16_t>(std::clamp(
                 std::lround(plan_sample.position), 0L,
                 static_cast<long>(std::numeric_limits<std::uint16_t>::max())));
         // Position is centidegrees and velocity is centi-RPM, so divide the
         // trajectory derivative by 6 to convert centidegrees/s to centi-RPM.
-        master.command().velocity_raw[active_joint] =
+        target.velocity_raw[active_joint] =
             revo3::ethercat::velocity_rpm_to_raw(
                 static_cast<float>(plan_sample.velocity_per_second / 600.0));
-        master.command().kp_raw[active_joint] = kp;
-        master.command().kd_raw[active_joint] = kd;
+        target.kp_raw[active_joint] = kp;
+        target.kd_raw[active_joint] = kd;
         group_finished = group_finished && plan_sample.finished;
       }
       if (group_finished) {
         for (const auto active_joint : active_joints) {
-          master.command().velocity_raw[active_joint] = 0;
-          master.command().kp_raw[active_joint] = 0;
-          master.command().kd_raw[active_joint] = 0;
+          target.velocity_raw[active_joint] = 0;
+          target.kp_raw[active_joint] = 0;
+          target.kd_raw[active_joint] = 0;
         }
         if (plan_all_requested) {
           active_group_index = (active_group_index + 1) % plan_groups.size();
@@ -331,19 +381,42 @@ int main(int argc, char **argv) {
         }
       }
     }
-    if (!master.cycle(next_wakeup_ns)) {
+    if (update) {
+      if (!control.submit(owner, target, now)) {
+        std::cerr << "Control expired or was revoked\n";
+        result = 1;
+        break;
+      }
+      // Skip missed targets instead of replaying a backlog.
+      if (source_hz)
+        next_source_ns += ((next_wakeup_ns - next_source_ns) / source_period_ns + 1) * source_period_ns;
+    }
+    if (!master.controlled_cycle(control, next_wakeup_ns, period_ns)) {
       std::cerr << "EtherCAT cycle failed\n";
+      result = 1;
+      break;
+    }
+    const auto &state = control.cycle_state();
+    if (!state.bus.valid() || (owner && state.owner != owner)) {
+      std::cerr << "Control lost: OP=" << state.bus.operational
+                << " WKC=" << state.bus.wkc << " complete=" << state.bus.complete
+                << " timeouts=" << state.timeouts << '\n';
+      result = 1;
       break;
     }
     if (++cycles % frequency_hz == 0) {
-      const auto &feedback = master.feedback();
-      const auto &touch = master.touch_packet();
+      const auto &feedback = state.feedback;
+      const auto &touch = state.touch;
       // Raw feedback scaling:
       // - pos: actual angle in degrees * 100 (e.g., 9000 for 90.0 deg)
       // - vel: actual velocity in RPM * 100 (e.g., 5000 for 50.0 RPM)
       // - cur: current in mA (no scaling, direct mA)
       // - err: 32-bit motor fault code bitmask (0 = normal)
-      std::cout << "J" << joint << " target_raw="
+      std::cout << "source=" << (owner ? state.source.data() : "monitor")
+                << " owner=" << state.owner << " submitted=" << state.submitted
+                << " replaced=" << state.replaced << " wkc=" << state.bus.wkc
+                << " max_jitter_us=" << state.max_jitter_ns / 1000
+                << " J" << joint << " target_raw="
                 << master.command().position_raw[joint]
                 << " pos_deg="
                 << revo3::ethercat::position_raw_to_deg(
@@ -391,17 +464,16 @@ int main(int argc, char **argv) {
       break;
     }
   }
-  if (command_requested || plan_requested || plan_all_requested) {
-    if (active_joints.empty()) {
-      active_joints = {joint};
+  if (owner) {
+    control.release(owner);
+    const auto final_time = revo3::ethercat::monotonic_time_ns() + period_ns;
+    revo3::ethercat::sleep_until_monotonic_ns(final_time);
+    if (!master.controlled_cycle(control, final_time, period_ns) ||
+        !control.cycle_state().bus.valid()) {
+      std::cerr << "Could not exchange the final zero-gain command\n";
+      result = 1;
     }
-    for (const auto active_joint : active_joints) {
-      master.command().velocity_raw[active_joint] = 0;
-      master.command().kp_raw[active_joint] = 0;
-      master.command().kd_raw[active_joint] = 0;
-    }
-    master.cycle(revo3::ethercat::monotonic_time_ns());
   }
   master.shutdown();
-  return 0;
+  return result;
 }

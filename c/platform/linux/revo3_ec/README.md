@@ -18,7 +18,7 @@ assigned PDO layout exposed by the connected slave SII:
 Non-touch protocol coverage in this C++ example is split by access pattern:
 
 - Motor PDO control/status objects `0x6000..0x6004` and `0x7000..0x7004`
-  are handled by `revo3_ethercat.cpp` and exercised by `revo3_pdo` and
+  use `revo3_pdo_codec.hpp` and are exercised by `revo3_pdo` and
   `revo3_benchmark`.
 - Read-only device and motor SDOs, including `0x8001..0x8003`,
   `0x8004..0x8018`, `0x8019`, `0x801A`, and `0x801B`, are available through
@@ -119,6 +119,68 @@ make
 make ETHERCAT_PREFIX=/opt/etherlab
 ```
 
+## Integrate with an existing master
+
+Use the C++17 headers `revo3_ethercat.hpp`, `revo3_pdo_codec.hpp` and
+`revo3_control.hpp` directly. They require no IgH library for this path.
+Keep one master on the bus. Use its ESI and actual assignments to verify
+the layout, offsets and motor limits before enabling output. The default
+layout includes 230 bytes of motor commands and two extra 16-bit entries.
+The encoder leaves those extra entries untouched. For motor-only mappings
+without the extra entries, set `extra_rx_pdo_entry_count = 0` and
+`output_process_data_size = 230`. Set `has_touch_pdo = false` if touch is absent.
+
+Create one `PdoControl` per hand. Call the following function from the
+master's cyclic thread after receiving inputs and before sending outputs.
+Pass separate byte views starting at each mapped PDO, the actual WKC,
+its completeness and the slave's online OP status. Use one monotonic
+nanosecond clock for the cycle and all producers.
+
+```cpp
+#include "revo3_control.hpp"
+#include "revo3_pdo_codec.hpp"
+
+using namespace revo3::ethercat;
+
+bool exchange_hand(PdoControl &control, const PdoLayout &layout, BusState bus,
+                   PdoInput motor, PdoInput touch, std::uint8_t *rx,
+                   std::size_t rx_size, std::uint64_t now, std::uint64_t period) {
+  MotorFeedback feedback{};
+  TouchPacket packet{};
+  if (!decode_pdo(layout, motor, touch, feedback, packet))
+    bus.complete = false;
+  const auto target = control.step(bus, feedback, packet, now, period);
+  if (!encode_pdo(layout, target, rx, rx_size)) {
+    control.step({}, {}, {}, now, period);
+    return false;
+  }
+  return bus.valid();
+}
+```
+
+If exchange fails, invalidate the source with `step({}, {}, {}, now, period)`
+when the failure was not already passed to `step`. Apply the master's
+fault policy and never send an unchanged output buffer after an encoding
+failure. After recovery, require valid feedback and a new acquisition.
+
+1. On the producer thread, call `auto id = control.acquire("glove.left", now, 100000000);`
+   for a 100 ms timeout. Zero means busy, offline or invalid arguments.
+   Names accept 1–31 ASCII letters, digits, dots, underscores or hyphens.
+2. Check `control.snapshot()` for valid, recent feedback. Start from
+   `feedback.position_raw` and submit complete, range-checked `MotorCommand`
+   values using `control.submit(id, target, now)`. Check its return value.
+   Only the latest pending target is retained. Acceptance does not confirm
+   transmission or motion.
+3. Stop the producer and call `control.release(id)` before switching.
+   The next owner gets a new ID even for the same name. A cycle already
+   processing a target may finish. The controller coordinates only callers
+   sharing this object. It does not arbitrate other masters or processes.
+
+Only the cyclic thread calls `step`. It never waits for a target or snapshot
+reader. A busy producer can delay target pickup until the next cycle.
+Readers can miss snapshots, so check `timestamp_ns` and `bus.valid()` before
+using the last feedback or touch packet. Use `touch.length` for valid words.
+
 ## PDO
 
 Monitor slave position 0 at 1 kHz:
@@ -142,9 +204,38 @@ equivalent system policy. `make grant-capabilities` applies those capabilities
 to both `revo3_pdo` and `revo3_benchmark`.
 The loop uses `clock_nanosleep` with absolute `CLOCK_MONOTONIC` deadlines.
 
-The PDO program reads `0x7002:01..0x17` over SDO and initializes all target
-positions before activating cyclic communication. To deliberately command
-one motor, pass raw protocol values for position, `Kp`, and `Kd`:
+### Control ownership and timing
+
+The master attempts to seed motor positions over SDO before activation.
+`revo3_pdo` requires an online slave in OP and a complete, nonzero working
+counter (WKC) before it takes the starting pose from PDO feedback. Monitor
+mode exchanges PDOs with zero gains, velocity and current. It does not
+acquire motion control. Changing gains can remove support from the hand.
+
+`--frequency` sets the PDO rate. For a motion command, optionally add
+`--source-hz 60 --timeout-ms 100` to refresh the local target at 60 Hz while
+the bus runs at 1 kHz. The loop samples the target on PDO boundaries, skips
+missed updates and reuses the latest valid target between updates. The
+built-in command and plan generators refresh locally. External producers
+must submit only when they have a new target, so input loss can expire.
+
+The default source rate equals the bus rate. A source cannot run faster than
+the bus. The default timeout is the longer of 100 ms and three source
+periods. Allow more than the longest scheduled interval, including rounding
+up to whole PDO cycles, plus margin for jitter. The status line reports
+the local owner, submissions, overwritten pending targets, WKC and maximum
+absolute cycle interval error in microseconds. These are host measurements.
+
+On timeout, loss of OP or incomplete WKC, the example revokes ownership,
+clears velocity, current and gains, uses the last valid position and exits
+with an error. A failed exchange can prevent delivery. Verify the slave
+watchdog and independent stop path before motion. Clearing gains can let
+the hand move under load. Check the joint range and workspace first.
+
+### Motion examples
+
+To deliberately command one motor, pass raw protocol values for position,
+`Kp`, and `Kd`:
 
 ```bash
 ./revo3_pdo 0 --command 6 30000 100 20

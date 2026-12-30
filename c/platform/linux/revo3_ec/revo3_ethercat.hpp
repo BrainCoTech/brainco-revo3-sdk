@@ -304,6 +304,8 @@ struct TouchPacket {
   std::array<std::uint16_t, kTouchPacketCapacity> data{};
 };
 
+class PdoControl;
+
 class Master {
 public:
   explicit Master(std::uint16_t slave_position = 0,
@@ -318,6 +320,8 @@ public:
   bool initialize_sdo(std::string *error = nullptr);
   bool activate(std::string *error = nullptr);
   bool cycle(std::uint64_t application_time_ns = 0);
+  bool controlled_cycle(PdoControl &control, std::uint64_t application_time_ns,
+                        std::uint64_t period_ns);
   void shutdown();
   void configure_dc(const DcConfig &config) { dc_config_ = config; }
   bool wait_for_operational(unsigned int timeout_ms,
@@ -340,8 +344,8 @@ private:
   void apply_detected_pdo_layout();
   void build_pdo_configuration();
   void sync_distributed_clocks(std::uint64_t application_time_ns);
-  void read_process_data();
-  void write_process_data();
+  bool exchange(std::uint64_t application_time_ns, PdoControl *control,
+                std::uint64_t period_ns);
 
   std::uint16_t slave_position_;
   unsigned int master_index_;

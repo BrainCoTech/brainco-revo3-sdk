@@ -25,7 +25,8 @@ revo3_benchmark: revo3_benchmark.o $(COMMON_OBJECT)
 %.o: %.cpp revo3_ethercat.hpp
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
-revo3_pdo.o: $(MIT_PLAN_HEADER)
+revo3_pdo.o: $(MIT_PLAN_HEADER) revo3_control.hpp
+revo3_ethercat.o: revo3_control.hpp revo3_pdo_codec.hpp
 
 grant-capabilities: revo3_pdo revo3_benchmark
 	sudo setcap cap_ipc_lock,cap_sys_nice=eip revo3_pdo

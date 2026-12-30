@@ -1,4 +1,6 @@
 #include "revo3_ethercat.hpp"
+#include "revo3_control.hpp"
+#include "revo3_pdo_codec.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -188,6 +190,8 @@ void Master::apply_detected_pdo_layout() {
   }
 
   layout_.extra_rx_pdo_entry_count = extra_rx_entry_count;
+  layout_.output_process_data_size = layout_.output_kd_offset +
+      (layout_.pdo_joint_count + extra_rx_entry_count) * sizeof(std::uint16_t);
   layout_.touch_packet_capacity =
       std::min<std::size_t>(touch_payload_count, kTouchPacketCapacity);
   layout_.touch_input_process_data_size =
@@ -471,50 +475,20 @@ void Master::sync_distributed_clocks(std::uint64_t application_time_ns) {
   ecrt_master_sync_slave_clocks(master_);
 }
 
-void Master::read_process_data() {
-  const std::uint8_t *motor = domain_data_ + motor_input_offset_;
-  for (std::size_t i = 0; i < layout_.pdo_joint_count; ++i) {
-    feedback_.status_raw[i] =
-        EC_READ_U16(motor + layout_.motor_status_offset + i * 2);
-    feedback_.velocity_raw[i] =
-        EC_READ_U16(motor + layout_.motor_velocity_offset + i * 2);
-    feedback_.position_raw[i] =
-        EC_READ_U16(motor + layout_.motor_position_offset + i * 2);
-    feedback_.current_raw[i] =
-        EC_READ_U16(motor + layout_.motor_current_offset + i * 2);
-    feedback_.error_raw[i] =
-        EC_READ_U32(motor + layout_.motor_faults_offset + i * 4);
-  }
-  if (layout_.has_touch_pdo) {
-    const std::uint8_t *touch = domain_data_ + touch_input_offset_;
-    touch_packet_.index = EC_READ_U16(touch + layout_.touch_index_offset);
-    touch_packet_.length = std::min<std::uint16_t>(
-        EC_READ_U16(touch + layout_.touch_length_offset),
-        static_cast<std::uint16_t>(layout_.touch_packet_capacity));
-    for (std::size_t i = 0; i < touch_packet_.length; ++i) {
-      touch_packet_.data[i] =
-          EC_READ_U16(touch + layout_.touch_data_offset + i * 2);
-    }
-  } else {
-    touch_packet_ = TouchPacket{};
-  }
-}
-
-void Master::write_process_data() {
-  std::uint8_t *output = domain_data_ + output_offset_;
-  for (std::size_t i = 0; i < layout_.pdo_joint_count; ++i) {
-    EC_WRITE_U16(output + layout_.output_velocity_offset + i * 2,
-                 command_.velocity_raw[i]);
-    EC_WRITE_U16(output + layout_.output_position_offset + i * 2,
-                 command_.position_raw[i]);
-    EC_WRITE_U16(output + layout_.output_current_offset + i * 2,
-                 command_.current_raw[i]);
-    EC_WRITE_U16(output + layout_.output_kp_offset + i * 2, command_.kp_raw[i]);
-    EC_WRITE_U16(output + layout_.output_kd_offset + i * 2, command_.kd_raw[i]);
-  }
-}
-
 bool Master::cycle(std::uint64_t application_time_ns) {
+  return exchange(application_time_ns, nullptr, 0);
+}
+
+bool Master::controlled_cycle(PdoControl &control, std::uint64_t application_time_ns,
+                              std::uint64_t period_ns) {
+  if (exchange(application_time_ns, &control, period_ns))
+    return true;
+  command_ = control.step({}, {}, {}, monotonic_time_ns(), period_ns);
+  return false;
+}
+
+bool Master::exchange(std::uint64_t application_time_ns, PdoControl *control,
+                      std::uint64_t period_ns) {
   if (!active_) {
     return false;
   }
@@ -529,11 +503,32 @@ bool Master::cycle(std::uint64_t application_time_ns) {
   if (ecrt_master_receive(master_) < 0) {
     return false;
   }
-  ecrt_domain_process(domain_);
-  read_process_data();
-  write_process_data();
+  if (ecrt_domain_process(domain_) != 0)
+    return false;
+  BusState bus{};
+  if (control) {
+    ec_domain_state_t domain{};
+    ec_slave_config_state_t slave{};
+    if (ecrt_domain_state(domain_, &domain) != 0 ||
+        ecrt_slave_config_state(slave_config_, &slave) != 0)
+      return false;
+    bus = {domain.working_counter, domain.wc_state == EC_WC_COMPLETE,
+           slave.online && slave.operational};
+  }
+  if ((!control || bus.valid()) &&
+      !decode_pdo(layout_, {domain_data_ + motor_input_offset_,
+                            layout_.motor_input_process_data_size},
+                  {domain_data_ + touch_input_offset_, layout_.touch_input_process_data_size},
+                  feedback_, touch_packet_))
+    return false;
+  if (control)
+    command_ = control->step(bus, feedback_, touch_packet_, monotonic_time_ns(), period_ns);
+  if (!encode_pdo(layout_, command_, domain_data_ + output_offset_,
+                  layout_.output_process_data_size))
+    return false;
   sync_distributed_clocks(application_time_ns);
-  ecrt_domain_queue(domain_);
+  if (ecrt_domain_queue(domain_) != 0)
+    return false;
   return ecrt_master_send(master_) >= 0;
 }
 
