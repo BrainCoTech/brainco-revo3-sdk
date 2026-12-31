@@ -2,34 +2,25 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-This repository provides example applications and integration code demonstrating how to control BrainCo Revo3 dexterous hands using the SDK.
+These examples use Revo3 SDK 2.3.5. Choose a language to install the SDK and run an example.
 
-## Layout
+[Python quickstart](#python) · [C++ quickstart](#c) · [Developer guide](https://app.brainco.cn/docs/revo3/en/guide/) · [API reference](https://app.brainco.cn/docs/revo3/en/api-reference/)
 
-- `c/` - C++ examples using the C ABI, plus a standalone Linux EtherCAT example
-- `python/revo3/` - Python Revo3 demos
-- `python/gui/` - PySide GUI with Revo3 panels and mock mode
-- [`python/revo3_fingertip/`](python/revo3_fingertip/README.md) - Unified downloaders, lazy-loading entry point, and Python examples for Revo 3 independent vision-tactile fingertips (W5: UV1/UV3/UV6, W6: UV2/UV4/UV5)
+## Find an example by task
 
-For installation, integration guidance, and the Python and C/C++ API reference,
-see the [Revo 3 SDK documentation](https://app.brainco.cn/docs/revo3/).
-For hardware registers and transport details, see the
-[Revo 3 communication protocol](https://www.brainco-hz.com/docs/revolimb-hand/revo3/protocol.html).
+| Task | Source or guide |
+| --- | --- |
+| Connect and read joint state and health | [Python](python/revo3/quickstart.py) · [C++](c/demo/quickstart.cpp) |
+| Subscribe to state, touch and health | [Python](python/revo3/subscriptions.py) · [C++](c/demo/subscriptions.cpp) |
+| Read touch data over the main connection | [Python](python/revo3/touch_sensor.py) · [C++](c/demo/touch_sensor.cpp) |
+| Capture vision-tactile data from independent fingertips | [Fingertip SDK guide (Windows, Linux)](python/revo3_fingertip/README.md) |
+| Preview motion offline or control the hand | [Motion demos](python/revo3/MOTION_DEMOS.md) · [Single-command control](#single-command-control) |
+| Teach and replay motions | [Python](python/revo3/teaching_mode.py) · [C++](c/demo/teaching_mode.cpp) |
+| Use the GUI or simulate a hand | [GUI guide](python/gui/README.md) |
+| Diagnose communication and record data | [Python](python/revo3/manager_cli.py) |
+| Use IgH EtherCAT on Linux | [Standalone C++ example](c/platform/linux/revo3_ec/README.md) |
 
-## Motion Demonstrations
-
-The Python and C++ motion demonstrations preview offline by default and do not
-connect to hardware unless `--run` is supplied:
-
-```bash
-python python/revo3/gesture_dance_demo.py
-./c/build/demo/gesture_dance_demo
-```
-
-See the [motion demonstration guide](python/revo3/MOTION_DEMOS.md)
-([简体中文](python/revo3/MOTION_DEMOS.zh-CN.md)) for the choreography, candidate
-pose calibration, hardware checks, interruption behavior, and Python/C++
-differences.
+[Python example index](python/revo3/README.md) · [C++ guide](c/README.md) · [Communication protocol](https://www.brainco-hz.com/docs/revolimb-hand/en/revo3/protocol.html)
 
 ## Getting Started
 
@@ -39,14 +30,12 @@ differences.
 bash download-lib.sh
 make -C c
 ./c/build/demo/quickstart
-./c/build/demo/quickstart --move
 ./c/build/demo/discover_devices --scan-all
 ./c/build/demo/subscriptions --count 3
 ./c/build/demo/multi_hand
 ./c/build/demo/device_operations --help
 ./c/build/demo/firmware_update --help
 ./c/build/demo/touch_sensor
-./c/build/demo/streaming_control --move
 ```
 
 Linux downloads default to a portable package with bundled runtime dependencies;
@@ -58,7 +47,7 @@ This option does not apply to Python wheels.
 
 The pure C++ IgH EtherCAT example is built separately because it does not use
 the downloaded SDK library. Before running it, verify the IgH master,
-`/dev/EtherCAT0`, and the selected NIC with `c/platform/linux/revo3_ec/README.md`:
+`/dev/EtherCAT0`, and the selected NIC with [EtherCAT guide](c/platform/linux/revo3_ec/README.md):
 
 ```bash
 make -C c/platform/linux/revo3_ec
@@ -90,21 +79,20 @@ bash python/install_whl.sh 2.3.5
 #### 2. Run examples
 
 ```bash
-cd python
-python -m pip install .
+python -m pip install ./python
 
-# Run Revo3 2.x Manager examples (requires a real Revo3 device)
-python revo3/quickstart.py
-python revo3/discover_devices.py --help
-python revo3/subscriptions.py --help
-python revo3/touch_sensor.py
-python revo3/device_operations.py --help
-python revo3/firmware_update.py --help
-python revo3/mit_plan.py --help
+# Connect a Revo3 hand to read its state
+python python/revo3/quickstart.py
+python python/revo3/discover_devices.py --help
+python python/revo3/subscriptions.py --help
+python python/revo3/touch_sensor.py
+python python/revo3/device_operations.py --help
+python python/revo3/firmware_update.py --help
+python python/revo3/mit_plan.py --help
 
-# Run GUI in real-device mode (requires a connected Revo3 device)
-python -m pip install '.[gui]'
-python gui/main.py
+# Start the GUI in mock mode
+python -m pip install './python[gui]'
+python python/gui/main.py --mock
 ```
 
 The Python `mit_plan.py` and C++ `mit_plan.cpp` examples share the same
@@ -114,6 +102,17 @@ joint's configured position range, 800 ms per outbound/return segment,
 in `c/common/revo3_mit_plan.hpp`. Initial-position tolerance defaults to 0.1
 degrees; accepted out-of-range feedback is clamped to the nearest configured
 limit before motion.
+
+## Motion demonstrations
+
+After installation and compilation, run these commands from the repository root. Both examples preview motion offline by default. Add `--run` to connect and execute the motion.
+
+```bash
+python python/revo3/gesture_dance_demo.py
+./c/build/demo/gesture_dance_demo
+```
+
+[Motion demonstration guide](python/revo3/MOTION_DEMOS.md)
 
 ## Single-command control
 

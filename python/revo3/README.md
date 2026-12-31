@@ -11,21 +11,21 @@ and object methods do not use the Legacy `revo3_` prefix.
 
 | File | Purpose |
 | --- | --- |
-| `quickstart.py` | Connect, inspect layouts, read State and Health, and optionally move |
-| `control_mode.py` | SDK >=2.3.0: explicitly read or change the whole-hand mode on supporting firmware |
-| `discover_devices.py` | Read-only device discovery and connection troubleshooting |
-| `multi_hand.py` | Multiple Hand lifecycle and shared transport behavior |
-| `subscriptions.py` | Finite State, optional Touch, and Health subscriptions |
-| `concurrent_control.py` | Concurrent servo control and State reads |
-| `touch_sensor.py` | Typed Touch layouts plus full, subset, and single-module snapshots, including detected VisionTouch main-link finger-pad/palm arrays |
-| `device_operations.py` | Config, runtime statistics, calibration, and reboot |
-| `rs485_baudrate.py` | Change RS485 baud rate, handle an unconfirmed write, and verify through a new connection |
-| `teaching_mode.py` | Teach and Replay operations |
-| `shared_ports.py` | Trusted serial port listing and VID/PID allowlist |
-| `manager_cli.py` | JSONL recording, replay, and diagnostic bundles |
-| `streaming_control.py` | Position streaming and Servo command timeout behavior |
-| `mit_plan.py` | Quintic full-hand MIT impedance streaming and feedback observation |
-| `units.py` | Offline scalar and batch unit conversions |
+| [`quickstart.py`](quickstart.py) | Connect, inspect layouts, read State and Health, and optionally move |
+| [`control_mode.py`](control_mode.py) | SDK >=2.3.0: explicitly read or change the whole-hand mode on supporting firmware |
+| [`discover_devices.py`](discover_devices.py) | Read-only device discovery and connection troubleshooting |
+| [`multi_hand.py`](multi_hand.py) | Multiple Hand lifecycle and shared transport behavior |
+| [`subscriptions.py`](subscriptions.py) | Finite State, optional Touch, and Health subscriptions |
+| [`concurrent_control.py`](concurrent_control.py) | Concurrent servo control and State reads |
+| [`touch_sensor.py`](touch_sensor.py) | Typed Touch layouts plus full, subset, and single-module snapshots, including detected VisionTouch main-link finger-pad/palm arrays |
+| [`device_operations.py`](device_operations.py) | Config, runtime statistics, calibration, and reboot |
+| [`rs485_baudrate.py`](rs485_baudrate.py) | Change RS485 baud rate, handle an unconfirmed write, and verify through a new connection |
+| [`teaching_mode.py`](teaching_mode.py) | Teach and Replay operations |
+| [`shared_ports.py`](shared_ports.py) | Trusted serial port listing and VID/PID allowlist |
+| [`manager_cli.py`](manager_cli.py) | JSONL recording, replay, and diagnostic bundles |
+| [`streaming_control.py`](streaming_control.py) | Position streaming and Servo command timeout behavior |
+| [`mit_plan.py`](mit_plan.py) | Quintic full-hand MIT impedance streaming and feedback observation |
+| [`units.py`](units.py) | Offline scalar and batch unit conversions |
 
 These are the primary maintained examples. They do not use an adapter,
 operation-level `slave_id`, a collector, or a State buffer.
@@ -58,10 +58,10 @@ from 1.x servo.
 
 | File | Purpose |
 | --- | --- |
-| `trajectory_control.py` | Run an explicitly enabled joint and full-hand trajectory sequence |
-| `firmware_update.py` | Update a selected main, image, or motor firmware target |
-| `finger_motion.py` | Run an explicitly enabled finger and thumb motion workflow |
-| `touch_hybrid.py` | Verify a confirmed UF3 layout (36 palm points) |
+| [`trajectory_control.py`](trajectory_control.py) | Run an explicitly enabled joint and full-hand trajectory sequence |
+| [`firmware_update.py`](firmware_update.py) | Update a selected main, image, or motor firmware target |
+| [`finger_motion.py`](finger_motion.py) | Run an explicitly enabled finger and thumb motion workflow |
+| [`touch_hybrid.py`](touch_hybrid.py) | Verify a confirmed UF3 layout (36 palm points) |
 
 `firmware_update.py` requires `--run`, defaults to the `main` target, and also
 supports `--target image` and `--target motor`. An `Indeterminate` result does
@@ -177,7 +177,7 @@ connection does not stop control; plan stopping with the documented safety API.
 On an error, inspect state before retrying because a command may have taken effect.
 
 ```bash
-python revo3/discrete_control.py --mode mit --help
+python python/revo3/discrete_control.py --mode mit --help
 ```
 
 The firmware update example now reports transfer progress. 100% means transfer

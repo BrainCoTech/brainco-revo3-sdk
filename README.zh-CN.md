@@ -2,27 +2,25 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-本仓库提供使用 SDK 控制 BrainCo Revo3 灵巧手的示例应用和集成代码。
+本分支配套 Revo3 SDK 2.3.5。请按语言选择安装步骤和示例。
 
-## 目录结构
+[Python 快速开始](#python) · [C++ 快速开始](#c) · [开发指南](https://app.brainco.cn/docs/revo3/guide/) · [API 参考](https://app.brainco.cn/docs/revo3/api-reference/)
 
-- `c/`：使用 C ABI 的 C++ 示例，以及独立的 Linux EtherCAT 示例
-- `python/revo3/`：Python Revo3 示例
-- `python/gui/`：包含 Revo3 控制面板和 Mock 模式的 PySide GUI
-- [`python/revo3_fingertip/`](python/revo3_fingertip/README.zh.md) 提供 Revo 3 独立视触觉指尖（W5：UV1/UV3/UV6，W6：UV2/UV4/UV5）的统一下载入口、按需懒加载及 Python 示例（Windows 和 Linux）
+## 按任务选示例
 
-安装、集成指南以及 Python 和 C/C++ API 参考见 [Revo 3 SDK 文档](https://app.brainco.cn/docs/revo3/)。硬件寄存器和运输层详细信息见 [Revo 3 通信协议](https://www.brainco-hz.com/docs/revolimb-hand/revo3/protocol.html)。
+| 任务 | 示例或指南 |
+| --- | --- |
+| 连接灵巧手，读取关节状态和健康信息 | [Python](python/revo3/quickstart.py) · [C++](c/demo/quickstart.cpp) |
+| 订阅状态、触觉和健康信息 | [Python](python/revo3/subscriptions.py) · [C++](c/demo/subscriptions.cpp) |
+| 读取主链路触觉数据 | [Python](python/revo3/touch_sensor.py) · [C++](c/demo/touch_sensor.cpp) |
+| 采集独立视触觉指尖数据 | [指尖 SDK 指南（Windows、Linux）](python/revo3_fingertip/README.zh.md) |
+| 离线预览动作或控制灵巧手 | [动作演示指南](python/revo3/MOTION_DEMOS.zh-CN.md) · [单次控制](#单次控制) |
+| 示教和回放 | [Python](python/revo3/teaching_mode.py) · [C++](c/demo/teaching_mode.cpp) |
+| 使用图形界面或模拟设备 | [GUI 使用说明](python/gui/README.zh.md) |
+| 诊断通信和记录数据 | [Python](python/revo3/manager_cli.py) |
+| 使用 Linux IgH EtherCAT | [独立 C++ 示例](c/platform/linux/revo3_ec/README.md) |
 
-## 动作演示
-
-Python 和 C++ 动作演示默认只做离线预览，只有传入 `--run` 才会连接硬件：
-
-```bash
-python python/revo3/gesture_dance_demo.py
-./c/build/demo/gesture_dance_demo
-```
-
-动作顺序、候选姿态标定、硬件检查、中断行为以及 Python/C++ 差异见[动作演示指南](python/revo3/MOTION_DEMOS.zh-CN.md)（[English](python/revo3/MOTION_DEMOS.md)）。
+[Python 示例列表](python/revo3/README.md) · [C++ 示例指南](c/README.zh-CN.md) · [通信协议](https://www.brainco-hz.com/docs/revolimb-hand/revo3/protocol.html)
 
 ## 快速开始
 
@@ -32,19 +30,17 @@ python python/revo3/gesture_dance_demo.py
 bash download-lib.sh
 make -C c
 ./c/build/demo/quickstart
-./c/build/demo/quickstart --move
 ./c/build/demo/discover_devices --scan-all
 ./c/build/demo/subscriptions --count 3
 ./c/build/demo/multi_hand
 ./c/build/demo/device_operations --help
 ./c/build/demo/firmware_update --help
 ./c/build/demo/touch_sensor
-./c/build/demo/streaming_control --move
 ```
 
 Linux 默认下载包含运行依赖的 portable 包，不会安装或覆盖系统库。若已安装兼容的 `libusb-1.0-0` 和 `libudev1`，可改用 `bash download-lib.sh --system-deps`，仅下载使用系统依赖的 SDK 包；脚本会检查依赖是否能解析，缺失时保留已有安装。Python wheel 不使用此开关。
 
-纯 C++ IgH EtherCAT 示例不使用下载的 SDK 库，因此需要单独构建。运行前请按照 `c/platform/linux/revo3_ec/README.md` 检查 IgH 主站、`/dev/EtherCAT0` 和所选网卡：
+纯 C++ IgH EtherCAT 示例不使用下载的 SDK 库，因此需要单独构建。运行前请按照 [EtherCAT 指南](c/platform/linux/revo3_ec/README.md) 检查 IgH 主站、`/dev/EtherCAT0` 和所选网卡：
 
 ```bash
 make -C c/platform/linux/revo3_ec
@@ -75,24 +71,34 @@ bash python/install_whl.sh 2.3.5
 #### 2. 运行示例
 
 ```bash
-cd python
-python -m pip install .
+python -m pip install ./python
 
-# Run Revo3 2.x Manager examples (requires a real Revo3 device)
-python revo3/quickstart.py
-python revo3/discover_devices.py --help
-python revo3/subscriptions.py --help
-python revo3/touch_sensor.py
-python revo3/device_operations.py --help
-python revo3/firmware_update.py --help
-python revo3/mit_plan.py --help
+# 连接灵巧手后读取状态
+python python/revo3/quickstart.py
+python python/revo3/discover_devices.py --help
+python python/revo3/subscriptions.py --help
+python python/revo3/touch_sensor.py
+python python/revo3/device_operations.py --help
+python python/revo3/firmware_update.py --help
+python python/revo3/mit_plan.py --help
 
-# Run GUI in real-device mode (requires a connected Revo3 device)
-python -m pip install '.[gui]'
-python gui/main.py
+# 启动 GUI 模拟模式
+python -m pip install './python[gui]'
+python python/gui/main.py --mock
 ```
 
 Python `mit_plan.py` 和 C++ `mit_plan.cpp` 示例使用相同的默认五次 MIT 阻抗计划：频率为 100 Hz，目标位置为各关节配置位置范围的 50%，每个向外和返回分段用时 800 ms，`Kp=3.0`、`Kd=0.3`，前馈电流为零。初始位置容差默认 0.1 度；容差内的越界反馈会在运动前钳制到最近的配置限位。可复用的 C++ 采样器位于 `c/common/revo3_mit_plan.hpp`。
+
+## 动作演示
+
+安装 SDK 并构建示例后，在仓库根目录运行以下命令。默认只做离线预览，添加 `--run` 后才会连接设备并执行动作。
+
+```bash
+python python/revo3/gesture_dance_demo.py
+./c/build/demo/gesture_dance_demo
+```
+
+[动作演示指南](python/revo3/MOTION_DEMOS.zh-CN.md)
 
 ## 单次控制
 
