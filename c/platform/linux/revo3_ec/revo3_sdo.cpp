@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <ecrt.h>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -33,6 +32,9 @@ std::uint16_t parse_u16(const char *text) {
 }
 
 void usage(const char *program) {
+#ifdef REVO3_SOEM
+  std::cerr << "Set REVO3_SOEM_IFACE to the dedicated EtherCAT adapter.\n";
+#endif
   std::cerr << "Usage:\n"
             << "  " << program << " [slave-position] info\n"
             << "  " << program
@@ -54,13 +56,11 @@ bool read_integer(revo3::ethercat::Master &master, std::uint16_t index,
               << std::dec << '\n';
     return false;
   }
-  if constexpr (sizeof(T) == 1) {
-    *value = static_cast<T>(bytes[0]);
-  } else if constexpr (sizeof(T) == 2) {
-    *value = static_cast<T>(EC_READ_U16(bytes.data()));
-  } else {
-    *value = static_cast<T>(EC_READ_U32(bytes.data()));
+  std::uint32_t raw = 0;
+  for (std::size_t i = 0; i < bytes.size(); ++i) {
+    raw |= static_cast<std::uint32_t>(bytes[i]) << (8 * i);
   }
+  *value = static_cast<T>(raw);
   return true;
 }
 
@@ -207,16 +207,9 @@ int main(int argc, char **argv) {
     }
     const std::uint32_t input = static_cast<std::uint32_t>(parsed_input);
     std::array<std::uint8_t, 4> bytes{};
-    std::size_t size = 0;
-    if (type == "u8") {
-      bytes[0] = static_cast<std::uint8_t>(input);
-      size = 1;
-    } else if (type == "u16") {
-      EC_WRITE_U16(bytes.data(), static_cast<std::uint16_t>(input));
-      size = 2;
-    } else {
-      EC_WRITE_U32(bytes.data(), input);
-      size = 4;
+    const std::size_t size = type == "u8" ? 1 : type == "u16" ? 2 : 4;
+    for (std::size_t i = 0; i < size; ++i) {
+      bytes[i] = static_cast<std::uint8_t>(input >> (8 * i));
     }
     std::uint32_t abort_code = 0;
     if (!master.write_sdo(index, subindex, bytes.data(), size, &abort_code)) {

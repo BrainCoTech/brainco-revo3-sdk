@@ -1,4 +1,6 @@
-# Revo3 EtherCAT Pure C++ Example
+# Revo3 EtherCAT with IgH
+
+For SOEM or a combined CMake build, see the [dual-master build guide](../../../ethercat/README.md).
 
 This Linux-only example controls a BrainCo Revo3 hand directly through the
 IgH EtherCAT master (`libethercat`). It does not link to the main Revo3 SDK

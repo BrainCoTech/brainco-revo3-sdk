@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <cctype>
 #include <cstring>
-#include <ecrt.h>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -83,6 +82,9 @@ struct Stats {
 };
 
 void usage(const char *program) {
+#ifdef REVO3_SOEM
+  std::cerr << "Set REVO3_SOEM_IFACE to the dedicated EtherCAT adapter.\n";
+#endif
   std::cerr
       << "Usage: " << program << " [options]\n"
       << "  --scenario motor|motor-touch|control-only|closed-loop\n"
@@ -253,7 +255,7 @@ bool read_sdo_u16(revo3::ethercat::Master *master, std::uint16_t index,
       size != data.size()) {
     return false;
   }
-  *value = EC_READ_U16(data.data());
+  *value = static_cast<std::uint16_t>(data[0] | (data[1] << 8));
   return true;
 }
 
@@ -372,8 +374,9 @@ void consume_feedback(const revo3::ethercat::Master &master, const Args &args,
     ++stats->motor_reads;
   }
 
-  if (motor_touch_scenario ||
-      args.read_strategy.find("touch") != std::string::npos) {
+  if (args.touch_pdo_enabled &&
+      (motor_touch_scenario ||
+       args.read_strategy.find("touch") != std::string::npos)) {
     stats->sample += touch.index + touch.length;
     if (touch.length > 0) {
       stats->sample += touch.data[0];
@@ -450,6 +453,11 @@ int main(int argc, char **argv) {
   std::uint16_t hand_type = 0;
   read_sdo_u16(&master, revo3::ethercat::kHandTypeObjectIndex, &hand_type);
 
+#ifdef REVO3_SOEM
+  std::cout << "backend=SOEM\n";
+#else
+  std::cout << "backend=IgH\n";
+#endif
   std::cout << "DEVICE_INFO: sn=" << serial << ", fw=" << firmware
             << ", hw=" << hardware << ", type=" << hand_type << '\n';
   std::cout << "DETECTED_SLAVE_ID=" << args.slave_position << '\n';
@@ -472,7 +480,10 @@ int main(int argc, char **argv) {
     while (revo3::ethercat::monotonic_time_ns() < warmup_end_ns) {
       next_wakeup_ns += period_ns;
       revo3::ethercat::sleep_until_monotonic_ns(next_wakeup_ns);
-      master.cycle(next_wakeup_ns);
+      if (!master.cycle(next_wakeup_ns)) {
+        std::cerr << "EtherCAT exchange failed during warm-up\n";
+        return 1;
+      }
     }
   }
   if (!master.wait_for_operational(args.op_timeout_ms, period_ns, &error)) {
@@ -480,6 +491,7 @@ int main(int argc, char **argv) {
     return 1;
   }
 
+  args.touch_pdo_enabled = master.pdo_layout().has_touch_pdo;
   std::cout << "=== Revo3 EtherCAT Feedback Benchmark ===\n"
             << "scenario=" << args.scenario << '\n'
             << "read_strategy=" << args.read_strategy << '\n'
@@ -514,22 +526,28 @@ int main(int argc, char **argv) {
     const double elapsed =
         std::chrono::duration<double>(loop_start - start).count();
     apply_control(&master, args, base_command, elapsed);
-    if (args.control_strategy != "none") {
-      ++total.control_writes;
-      ++interval.control_writes;
-    }
-    if (!master.cycle(next_wakeup_ns)) {
+    const bool exchanged = master.cycle(next_wakeup_ns);
+    if (!exchanged) {
       ++total.errors;
       ++interval.errors;
+    } else {
+      if (args.control_strategy != "none") {
+        ++total.control_writes;
+        ++interval.control_writes;
+      }
+      consume_feedback(master, args, &total);
+      consume_feedback(master, args, &interval);
     }
-    consume_feedback(master, args, &total);
-    consume_feedback(master, args, &interval);
 
     const double latency_us =
         std::chrono::duration<double, std::micro>(Clock::now() - loop_start)
             .count();
     total.record(latency_us, true);
     interval.record(latency_us, false);
+    if (!exchanged) {
+      std::cerr << "EtherCAT exchange failed during benchmark\n";
+      break;
+    }
 
     const double window =
         std::chrono::duration<double>(Clock::now() - last_print).count();
@@ -544,6 +562,15 @@ int main(int argc, char **argv) {
 
   const double duration =
       std::chrono::duration<double>(Clock::now() - start).count();
+  // Clear gains before sorting samples or printing the report.
+  master.command() = base_command;
+  master.command().kp_raw.fill(0);
+  master.command().kd_raw.fill(0);
+  const bool cleared = master.cycle();
+  if (!cleared) {
+    std::cerr << "Could not exchange the final zero-gain command\n";
+  }
+  master.shutdown();
   std::cout << "=== Summary ===\n"
             << std::fixed << std::setprecision(2) << "duration=" << duration
             << "s loops=" << total.loops << " errors=" << total.errors << '\n'
@@ -562,11 +589,5 @@ int main(int argc, char **argv) {
             << percentile(total.latencies_us, 0.90) << ", p99="
             << percentile(total.latencies_us, 0.99) << '\n';
 
-  master.command() = base_command;
-  for (std::size_t joint = 0; joint < revo3::ethercat::kMotorCount; ++joint) {
-    master.command().kp_raw[joint] = 0;
-    master.command().kd_raw[joint] = 0;
-  }
-  master.cycle();
-  return total.errors == 0 ? 0 : 1;
+  return cleared && total.errors == 0 ? 0 : 1;
 }

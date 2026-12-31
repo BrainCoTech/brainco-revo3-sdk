@@ -4,7 +4,7 @@
 
 C++ 示例要求兼容 C++17 或更新版本的编译器，并使用 `dist/include/revo3/revo3.hpp` 中的 RAII 封装。示例仅适用于 Revo3，覆盖 Modbus 和 CANFD 发现、设备操作、运动、状态及触觉数据。
 
-`platform/linux/revo3_ec` 下的独立 Linux EtherCAT 示例直接使用 IgH `libethercat`，不依赖 Revo3 SDK 主共享库。完整的 EtherCAT 部署和故障排查说明见[英文专项文档](platform/linux/revo3_ec/README.md)。
+[独立 EtherCAT 示例](ethercat/README.md) 可选 SOEM 或 Linux IgH，无需链接 Revo3 SDK 动态库。IgH 部署和故障排查见 [IgH 指南](platform/linux/revo3_ec/README.md)。
 
 ## 构建
 

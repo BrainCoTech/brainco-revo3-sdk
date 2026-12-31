@@ -18,6 +18,7 @@
 | 示教、校验记录并回放 | [Python](python/revo3/teach_replay.py) · [C++](c/demo/teach_replay.cpp) |
 | 使用图形界面或模拟设备 | [GUI 使用说明](python/gui/README.zh.md) |
 | 诊断通信和记录数据 | [Python](python/revo3/device_diagnostics.py) · [C++](c/demo/device_diagnostics.cpp) |
+| 构建 SOEM EtherCAT 工具 | [独立 C++ 示例](c/ethercat/README.md) |
 | 使用 Linux IgH EtherCAT | [独立 C++ 示例](c/platform/linux/revo3_ec/README.md) |
 
 [Python 示例列表](python/revo3/README.md) · [C++ 示例指南](c/README.zh-CN.md) · [通信协议](https://www.brainco-hz.com/docs/revolimb-hand/revo3/protocol.html)

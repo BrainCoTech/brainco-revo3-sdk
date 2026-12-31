@@ -7,8 +7,8 @@ compliant compiler or newer and use the RAII wrapper from
 `dist/include/revo3/revo3.hpp`. They are Revo3-only and cover Modbus and CANFD
 discovery, device operations, motion, state, and touch data.
 
-The independent Linux EtherCAT example under `platform/linux/revo3_ec` uses
-IgH `libethercat` directly and does not depend on the main Revo3 SDK shared library.
+The standalone [EtherCAT examples](ethercat/README.md) use SOEM or Linux IgH
+and do not depend on the Revo3 SDK shared library.
 
 ## Build
 

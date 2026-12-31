@@ -23,7 +23,7 @@ struct ControlSnapshot {
   TouchPacket touch{};
   std::array<char, 32> source{};
   std::uint64_t owner = 0;
-  std::uint64_t timestamp_ns = 0;
+  std::uint64_t timestamp_ns = 0; // Host receive time of the feedback sample.
   std::uint64_t max_jitter_ns = 0;
   std::uint64_t cycles = 0;
   std::uint64_t invalid_cycles = 0;
@@ -101,13 +101,20 @@ public:
   MotorCommand step(BusState bus, const MotorFeedback &feedback,
                     const TouchPacket &touch, std::uint64_t now,
                     std::uint64_t period_ns) {
+    return step(bus, feedback, touch, now, period_ns, now);
+  }
+
+  // Send-first masters use an earlier sample, but deadlines use this cycle.
+  MotorCommand step(BusState bus, const MotorFeedback &feedback,
+                    const TouchPacket &touch, std::uint64_t now,
+                    std::uint64_t period_ns, std::uint64_t received_ns) {
     if (state_.cycles) {
-      const auto dt = now - state_.timestamp_ns;
+      const auto dt = now - last_cycle_ns_;
       const auto jitter = dt > period_ns ? dt - period_ns : period_ns - dt;
       state_.max_jitter_ns = std::max(state_.max_jitter_ns, jitter);
     }
     ++state_.cycles;
-    state_.timestamp_ns = now;
+    last_cycle_ns_ = now;
     state_.bus = bus;
     if (!bus.valid()) {
       owner_.store(offline);
@@ -117,6 +124,7 @@ public:
       owner_.compare_exchange_strong(expected, 0);
       state_.feedback = feedback;
       state_.touch = touch;
+      state_.timestamp_ns = received_ns;
       std::unique_lock<std::mutex> lock(input_, std::try_to_lock);
       if (lock) {
         current_ = pending_;
@@ -150,6 +158,7 @@ private:
   Target pending_{};
   bool unread_ = false;
   Target current_{};
+  std::uint64_t last_cycle_ns_ = 0;
   ControlSnapshot state_{};
   mutable std::mutex output_;
   ControlSnapshot published_{};

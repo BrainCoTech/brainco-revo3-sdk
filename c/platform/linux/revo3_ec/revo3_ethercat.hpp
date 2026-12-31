@@ -2,6 +2,7 @@
 #define REVO3_ETHERCAT_HPP
 
 #include <array>
+#include <memory>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -341,9 +342,11 @@ public:
                  std::size_t size, std::uint32_t *abort_code = nullptr);
 
 private:
+#ifndef REVO3_SOEM
   void apply_detected_pdo_layout();
   void build_pdo_configuration();
   void sync_distributed_clocks(std::uint64_t application_time_ns);
+#endif
   bool exchange(std::uint64_t application_time_ns, PdoControl *control,
                 std::uint64_t period_ns);
 
@@ -351,6 +354,11 @@ private:
   unsigned int master_index_;
   PdoLayout layout_;
   DcConfig dc_config_{};
+#ifdef REVO3_SOEM
+  struct Session;
+  std::unique_ptr<Session> session_;
+  bool touch_requested_;
+#else
   ec_master *master_ = nullptr;
   ec_domain *domain_ = nullptr;
   ec_slave_config *slave_config_ = nullptr;
@@ -358,15 +366,15 @@ private:
   unsigned int output_offset_ = 0;
   unsigned int motor_input_offset_ = 0;
   unsigned int touch_input_offset_ = 0;
-  bool active_ = false;
   bool dc_reference_synced_ = false;
+  struct PdoConfiguration;
+  PdoConfiguration *pdo_ = nullptr;
+#endif
+  bool active_ = false;
   bool outputs_initialized_ = false;
   MotorCommand command_{};
   MotorFeedback feedback_{};
   TouchPacket touch_packet_{};
-
-  struct PdoConfiguration;
-  PdoConfiguration *pdo_ = nullptr;
 };
 
 } // namespace revo3::ethercat

@@ -18,6 +18,7 @@ Use these examples with the Revo3 SDK 2.4.0 preview. Obtain the matching package
 | Teach, validate and replay motions | [Python](python/revo3/teach_replay.py) · [C++](c/demo/teach_replay.cpp) |
 | Use the GUI or simulate a hand | [GUI guide](python/gui/README.md) |
 | Diagnose communication and record data | [Python](python/revo3/device_diagnostics.py) · [C++](c/demo/device_diagnostics.cpp) |
+| Build SOEM EtherCAT tools | [Standalone C++ example](c/ethercat/README.md) |
 | Use IgH EtherCAT on Linux | [Standalone C++ example](c/platform/linux/revo3_ec/README.md) |
 
 [Python example index](python/revo3/README.md) · [C++ guide](c/README.md) · [Communication protocol](https://www.brainco-hz.com/docs/revolimb-hand/en/revo3/protocol.html)

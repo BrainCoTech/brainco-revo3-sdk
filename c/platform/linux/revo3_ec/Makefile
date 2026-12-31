@@ -7,7 +7,7 @@ CPPFLAGS += -I$(ETHERCAT_PREFIX)/include
 LDFLAGS += -L$(ETHERCAT_PREFIX)/lib -Wl,-rpath,$(ETHERCAT_PREFIX)/lib
 LDLIBS += -lethercat -pthread
 
-COMMON_OBJECT := revo3_ethercat.o
+COMMON_OBJECT := revo3_ethercat.o runtime.o
 MIT_PLAN_HEADER := ../../../common/revo3_mit_plan.hpp
 TARGETS := revo3_pdo revo3_sdo revo3_benchmark
 
@@ -21,6 +21,9 @@ revo3_sdo: revo3_sdo.o $(COMMON_OBJECT)
 
 revo3_benchmark: revo3_benchmark.o $(COMMON_OBJECT)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+runtime.o: ../../../ethercat/common/runtime.cpp revo3_ethercat.hpp
+	$(CXX) $(CPPFLAGS) -I. $(CXXFLAGS) -c $< -o $@
 
 %.o: %.cpp revo3_ethercat.hpp
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@

@@ -58,6 +58,9 @@ std::uint16_t parse_u16(const char *text) {
 }
 
 void usage(const char *program) {
+#ifdef REVO3_SOEM
+  std::cerr << "Set REVO3_SOEM_IFACE to the dedicated EtherCAT adapter.\n";
+#endif
   std::cerr << "Usage: " << program
             << " [slave-position] [--command joint position kp kd]\n"
             << "       [--mit-plan joint position kp kd duration repeat]\n"
