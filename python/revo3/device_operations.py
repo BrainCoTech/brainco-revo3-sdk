@@ -1,9 +1,15 @@
 """Inspect configuration and optionally start calibration or maintenance operations."""
 
 import argparse
+import sys
+from pathlib import Path
+import math
 import asyncio
 
 from bc_revo3_sdk import main_mod as sdk
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from servo_example import teaching_mode_status
 
 
 async def wait_for_operation(name: str, handle, timeout: float) -> None:
@@ -35,6 +41,7 @@ async def run(args: argparse.Namespace) -> None:
         print(f"Motor firmware versions: {hand.firmware_info.motor_firmware_versions}")
 
         device_config = await hand.config.snapshot()
+        teaching = teaching_mode_status(device_config)
         runtime = hand.config.runtime_options
         statistics = hand.statistics
         print(
@@ -45,13 +52,15 @@ async def run(args: argparse.Namespace) -> None:
             f"buzzer_enabled={device_config.buzzer_enabled}, "
             f"vibration_enabled={device_config.vibration_enabled}, "
             f"touch_screen_enabled={device_config.touch_screen_enabled}, "
-            f"teaching_mode_enabled={device_config.teaching_mode_enabled}, "
+            f"teaching_mode_enabled={teaching if teaching is not None else 'unavailable'}, "
             f"software_stop_enabled={device_config.software_stop_enabled}, "
             f"use_broadcast_id={device_config.use_broadcast_id}, "
             "power_on_auto_calibration_enabled="
             f"{device_config.power_on_auto_calibration_enabled}, "
             f"auto_clear_motor_faults_enabled={device_config.auto_clear_motor_faults_enabled}, "
         )
+        print(f"Joint protection currents (mA): {device_config.joint_protect_current_ma}")
+
         print(f"Joint position minimums (deg): {device_config.joint_min_position_deg}")
         print(f"Joint position maximums (deg): {device_config.joint_max_position_deg}")
         print(f"Joint speed minimums (rpm): {device_config.joint_min_speed_rpm}")
@@ -106,15 +115,32 @@ async def run(args: argparse.Namespace) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("action", nargs="?", choices=["inspect", "set-id", "calibrate", "reboot"])
     parser.add_argument("--port")
     parser.add_argument("--slave-id", type=lambda value: int(value, 0))
     parser.add_argument("--timeout", type=float, default=30.0)
     parser.add_argument("--calibrate", action="store_true")
     parser.add_argument("--reboot", action="store_true")
     parser.add_argument("--new-slave-id", type=lambda value: int(value, 0))
-    parser.add_argument("--run", action="store_true", help="Write the new ID; physically isolate the target hand first")
+    parser.add_argument("--run", action="store_true", help="Execute the operation. Isolate the hand before changing ID.")
     args = parser.parse_args()
+    if args.slave_id is not None and not 1 <= args.slave_id <= 255:
+        parser.error("Invalid slave ID")
+    if not math.isfinite(args.timeout) or not 0 < args.timeout <= 2147483:
+        parser.error("Invalid operation timeout")
+    if args.action and (args.calibrate or args.reboot):
+        parser.error("Choose one action")
+    if args.action == "set-id" and args.new_slave_id is None:
+        parser.error("set-id requires --new-slave-id ID")
+    if args.action not in (None, "set-id") and args.new_slave_id is not None:
+        parser.error("Only set-id accepts --new-slave-id")
+    args.calibrate |= args.action == "calibrate"
+    args.reboot |= args.action == "reboot"
+    if args.calibrate and args.reboot:
+        parser.error("Choose one action")
+    if (args.calibrate or args.reboot) and not args.run:
+        parser.error("Calibration and reboot require --run")
     if args.new_slave_id is not None:
         if not 1 <= args.new_slave_id <= 247:
             parser.error("--new-slave-id must be in 1..247")

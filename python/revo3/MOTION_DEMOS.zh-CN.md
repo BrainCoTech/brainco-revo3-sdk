@@ -2,25 +2,25 @@
 
 [English](MOTION_DEMOS.md) | [简体中文](MOTION_DEMOS.zh-CN.md)
 
-四个 Python 示例使用 SDK 2.x 的 `Manager -> Hand` 接口，面向 21 关节 Revo3 手型。
+四个 Python 示例使用 SDK 的 `Manager -> Hand` 接口。对掌、手指功能和手指舞根据关节布局选择 13、16 或 21 轴动作。
 默认只做离线预览，不导入 SDK、不连接设备。实机执行必须加 `--run`。
 当前内置姿态是空载候选值，左右手需要分别校准，不能仅凭角度限位判断手指之间不会干涉。
 
 | 入口 | 展示内容 |
 | --- | --- |
 | `opposition_demo.py` | 拇指对掌，以及拇指依次向食指、中指、无名指、小指靠拢 |
-| `finger_function_demo.py` | 逐指屈伸、爪形抓取、握合、展收指、逐指侧摆 |
+| `finger_gesture_demo.py` | 逐指屈伸、爪形抓取、握合、展收指、逐指侧摆 |
 | `gesture_dance_demo.py` | 张掌、展指、握拳、V 手势、逐指波浪 |
-| `servo_classic_demo.py` | 经典正弦 servo 往复，支持关节选择、幅度、频率和滤波参数 |
+| `servo_sine_demo.py` | 经典正弦 servo 往复，支持关节选择、幅度、频率和滤波参数 |
 
 从仓库根目录运行；实机执行前需激活已安装兼容 SDK 的 Python 环境。
 
 ```bash
 # Offline preview; the SDK is not required
 python python/revo3/opposition_demo.py
-python python/revo3/finger_function_demo.py
+python python/revo3/finger_gesture_demo.py
 python python/revo3/gesture_dance_demo.py
-python python/revo3/servo_classic_demo.py
+python python/revo3/servo_sine_demo.py
 
 # Export a candidate right-hand opposition profile; refuse to overwrite an existing file
 python python/revo3/opposition_demo.py --side right --export-profile /tmp/opposition-right.json
@@ -32,13 +32,27 @@ python python/revo3/opposition_demo.py --profile /tmp/opposition-right.json --si
 python python/revo3/gesture_dance_demo.py --tempo 0.5 --repeat 2 --side right --port /dev/ttyUSB0 --slave-id 127 --run
 
 # Run four classic servo cycles on the index flexion joints at 0-30 degrees and 0.25 Hz
-python python/revo3/servo_classic_demo.py --joints 13 14 15 --maximum 30 --frequency 0.25 --cycles 4 --side right --port /dev/ttyUSB0 --slave-id 127 --run
+python python/revo3/servo_sine_demo.py --joints 13 14 15 --maximum 30 --frequency 0.25 --cycles 4 --side right --port /dev/ttyUSB0 --slave-id 127 --run
 ```
 
 连接复用 `Manager.connect_auto()` 的发现机制，可用 `--port` 和 `--slave-id` 限定目标。
-连接后检查 21 关节布局和 `--side`；左手使用 `--side left`，不支持把右手姿态简单取反后宣称已适配左手。
+连接后读取关节布局并核对 `--side`，左手使用 `--side left`。
 内置左右手模板使用相同候选逻辑角度，`side` 用于阻止误用，不代表完成了左右手分别标定。
-Pro、Basic 等非 21 关节布局会被拒绝。
+13/16 轴使用设备回读的初始姿态和位置限位生成低幅分段动作，并打印每段的跟踪误差。手指舞依次运行半握、分组和逐指动作，对掌依次运行拇指与四指的接近动作。指尖接触需按机型另行标定。设备速度限位不可用时通过 `--speed-limit-rpm` 提供应用速度上限。
+
+离线预览、自定义 JSON、`--skip-joints` 和经典正弦 Servo 使用 21 轴动作配置。下文的连续舞蹈和错峰对掌也使用该配置。
+
+## 单独演示一个手势
+
+在 Python 或 C++ 的 `finger_gesture_demo` 中，用 `--dof` 指定 13、16 或 21，用 `--gesture` 选择握拳（`fist`）、单指点（`point`）、胜利 V（`victory`）或完全张开（`open`）。例如，以下命令预览 16 轴胜利 V，按 J0 到 J15 输出绝对角度。
+
+```bash
+python python/revo3/finger_gesture_demo.py --dof 16 --gesture victory
+```
+
+离线预览使用随示例提供的角度表。连接后，示例调用 `gesture_positions_deg` 核对 SDK 目标与预览是否一致，再调用 `perform_gesture` 执行手势。返回起始姿态由示例单独调用 `move_to` 完成。手指舞中的半握和 V 形动作属于独立编排。
+
+加上连接参数和 `--run` 后，示例检查设备布局和位置限位，移动到目标后返回起始姿态。13/16 轴的单指点和胜利 V 要求拇指 IP 达到 92°。21 轴的胜利 V 要求 J11 达到 −11°，完全张开要求 J13 达到 −7°。任一目标超限时，示例在运动前报错。此模式不支持跳过关节或导入、导出动作配置。省略这两个参数时仍执行原有演示序列。
 
 ## 姿态配置和对掌校准
 

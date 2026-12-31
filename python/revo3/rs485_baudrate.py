@@ -54,7 +54,7 @@ async def run(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     parser.add_argument("--port", required=True, help="Serial port, for example COM3")
     parser.add_argument("--slave-id", type=int, default=1)
     parser.add_argument("--current-baudrate", type=int, choices=BAUDRATES, required=True)

@@ -1,8 +1,8 @@
-# Revo3 C and C++ Examples
+# Revo3 C++ Examples
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-The public C ABI header is C11 compatible. C++ examples require a C++17
+C++ examples require a C++17
 compliant compiler or newer and use the RAII wrapper from
 `dist/include/revo3/revo3.hpp`. They are Revo3-only and cover Modbus and CANFD
 discovery, device operations, motion, state, and touch data.
@@ -15,7 +15,7 @@ IgH `libethercat` directly and does not depend on the main Revo3 SDK shared libr
 From the repository root:
 
 ```bash
-bash download-lib.sh
+# Extract the matching C/C++ SDK package into the repository root first.
 make -C c
 ```
 
@@ -92,34 +92,40 @@ Device discovery and examples:
 
 ```bash
 ./c/build/demo/quickstart
+./c/build/demo/list_ports
 ./c/build/demo/discover_devices --scan-all
 ./c/build/demo/subscriptions --count 3
+./c/build/demo/subscriptions --stream --count 3
+./c/build/demo/background_streams --help
+./c/build/demo/device_diagnostics --port /dev/ttyUSB0 inspect
+./c/build/demo/read_benchmark --protocol rs485 --port /dev/ttyUSB0 --samples 500
 ./c/build/demo/multi_hand
 ./c/build/demo/device_operations
-./c/build/demo/firmware_update --firmware <FILE> --target main --run
-./c/build/demo/touch_sensor
-./c/build/demo/touch_hybrid
-./c/build/demo/streaming_control --move
-./c/build/demo/mit_plan --run
-./c/build/demo/teaching_mode --move
+./c/build/demo/firmware_update --help
+./c/build/demo/touch_read
+./c/build/demo/touch_config
+./c/build/demo/streaming_control --help
+./c/build/demo/mit_control --help
+./c/build/demo/teach_replay --help
 ```
 
-`touch_sensor` is read-only. On Ultra VisionTouch it reports only detected
-finger-pad and palm modules on the primary link (UV1–UV4); independent vision tactile
-fingertips are outside this SDK snapshot.
+Use `quickstart --move-joint --joint-index INDEX --angle DEG` to select a
+logical joint and target. Use `multi_hand --port NAME` to limit discovery to
+the shared device port. The subscription example continues with Health when
+the device has no Touch capability.
 
-If the serial number and register 135 cannot identify an Ultra VisionTouch
-hand (UV1 or UV2 with a 36-point palm), apply confirmed session overrides:
+Use `teach_replay record FILE --run` with optional `--joint 1`. Check the file offline with `validate FILE` before `replay FILE --run`.
+
+`touch_read` is read-only. On UF2 and UF3 it reads fingertip forces, torques, and arrays in one frame. On UV1–UV4 it reports only detected finger-pad and palm arrays. Use the separate fingertip SDK for vision-tactile data.
+
+When automatic detection is unavailable, specify the actual product code and verified sensor point counts. For example, for UV1:
 
 ```bash
-./c/build/demo/touch_sensor --port /dev/ttyUSB0 \
-  --model ultra-vision-touch --layout UV1
+./c/build/demo/touch_read --port /dev/ttyUSB0 \
+  --layout UV1 --point-counts 57,52,52,52,52,36
 ```
 
-For UV3 or UV4, select `--layout UV3` or `--layout UV4` and pass 11 counts in
-physical ID order (palm, then alternating tips and pads from thumb to little finger).
-For a confirmed 248-point layout, use `--point-counts 118,0,22,0,27,0,27,0,27,0,27`.
-The zeroes mark unused fingertip slots. The override does not write device registers.
+`--layout` accepts UF1–UF3, UT1–UT2, and UV1–UV4. UF2, UF3, and UV1–UV4 take six counts: thumb-to-little-finger pads, then palm. UT1 and UT2 take eleven: tip and pad for each finger from thumb to little finger, then palm. Each array count must be positive and within the product’s per-location capacity (up to 71 for UT1/UF2/UF3/UV1/UV2 palms, 120 for UT2/UV3/UV4 pads, and 200 for their palms). UF1 needs no counts; the SDK supplies UF3’s fixed 48-point fingertips. Overrides apply only to the current connection, do not write to the device, and exclude the UV series’ independent vision-tactile fingertips.
 
 `firmware_update` is the standalone destructive maintenance workflow. It
 supports `main`, `image`, and `motor` targets, defaults to a 600-second
@@ -127,7 +133,11 @@ operation timeout, and refuses to connect unless `--run` is present. If the
 result is `Indeterminate`, do not immediately retry: inspect the reported
 operation effect and recovery requirement, then verify device state.
 
-`mit_plan` runs the same default plan as the Python `mit_plan.py` example:
+When device speed limits are unavailable, pass `--speed-limit-rpm RPM` to
+`mit_control` and the choreography demos. Choose an application limit for the
+connected hand and load.
+
+`mit_control` runs the same default plan as the Python `mit_control.py` example:
 a 100 Hz quintic trajectory from the initial feedback position to the 50% point
 of each target joint's configured position range and back, with 800 ms per
 segment, `Kp=3.0`, `Kd=0.3`, and zero feedforward current. Invalid position
@@ -138,19 +148,21 @@ within tolerance is clamped to the nearest configured limit before motion. The
 demo reuses `common/revo3_mit_plan.hpp`, which is also shared with the EtherCAT example,
 and prints periodic position feedback plus the measured command rate.
 
-`touch_hybrid` requires a confirmed UF3 layout (36 palm points). It changes
-only the current SDK session's parsing layout by default. Pass `--test-tare`
-only when changing touch calibration state is intended.
+`touch_config` shows the enabled mask and supported modes without writing by default. On UT1, UF2, UF3, UV1, and UV2, use `--test-modes` to verify read modes and attempt to restore the original mode. Use `--test-tare` only with unloaded sensors.
+
+`list_ports` lists candidate ports without probing devices. Replace the example VID/PID with your adapter IDs. The allowlist applies only to the current process.
 
 `discover_devices` stops after the first match by default. Add `--scan-all` to
 scan every candidate. Use `--port`, `--protocol`, `--slave-id`,
 `--modbus-baudrate`, or `--canfd-data-baudrate` to constrain the scan. By
-default, CANFD auto-detect tries data baudrates in order:
-`5M`, `4M`, `2M`, `1M` on adapters that support them. BrainCo USB2CANFD
-supports only `5M`; add `--canfd-data-baudrate 2000000` to probe only one
-known CANFD data baudrate on compatible adapters.
+default, ZQWL tries `5M`, `4M`, `2M`, and `1M` in order, while BrainCo
+USB2CANFD tries `5M`. Use `--canfd-data-baudrate 2000000` to probe a known
+rate. BrainCo USB2CANFD requires adapter firmware that supports the selected
+rate. Configure SocketCAN in Linux before scanning.
 
-`subscriptions` performs finite State, optional Touch, and Health pull
+`background_streams` reads joint state and health by default. Add `--touch` for main-link touch data. Check the workspace, control mode and stop procedure before using `--run`. It sends the current pose once and waits for the transfer. This can change hand support.
+
+`subscriptions --stream` uses background polling and reports the observed rate and missed periods. Without `--stream`, `subscriptions` performs finite State, optional Touch, and Health pull
 subscriptions, closes each subscription explicitly, and prints the resulting
 runtime counters. The requested period is a minimum SDK pull interval, not a
 device sampling-rate guarantee.
@@ -194,8 +206,8 @@ known slave ID. Pass `0` to probe the default Revo3 IDs. Pass a non-zero
 `modbus_baudrate`, such as `5000000`, to probe only one known Modbus baudrate;
 pass `0` to probe the default list.
 Pass a non-zero `canfd_data_baudrate`, such as `2000000`, to probe only one
-known CANFD data baudrate; pass `0` to probe the default CANFD data baudrate
-list (`5M`, `4M`, `2M`, `1M`).
+known CANFD data baudrate, or pass `0` to use the adapter's scan defaults
+described above.
 
 For GUI or event-loop applications, keep the handle instead of joining
 immediately:
@@ -248,9 +260,10 @@ documented in the [motion demonstration guide](../python/revo3/MOTION_DEMOS.md)
 
 ```bash
 ./c/build/demo/opposition_demo
-./c/build/demo/finger_function_demo
+./c/build/demo/finger_gesture_demo
+./c/build/demo/finger_gesture_demo --dof 16 --gesture victory
 ./c/build/demo/gesture_dance_demo
-./c/build/demo/servo_classic_demo
+./c/build/demo/servo_sine_demo
 
 # Replace the endpoint and address with the intended device.
 ./c/build/demo/gesture_dance_demo --port brainco:0 --slave-id 127 --side right --run
@@ -258,8 +271,8 @@ documented in the [motion demonstration guide](../python/revo3/MOTION_DEMOS.md)
 
 The candidate poses match the Python defaults, including 60/60/45 degree wave
 amplitudes, overlapping continuous finger pulses, and delayed finger flexion
-in opposition. Poses are not calibrated fingertip contact coordinates. A 21-joint
-layout and the requested hand side are required. Left-hand mechanical clearance
+in opposition. Poses are not calibrated fingertip contact coordinates. These poses use the 21-joint profile. Opposition, finger gestures and dance select
+sequences for 13, 16 or 21 joints. Classic sine motion requires 21 joints. Left-hand mechanical clearance
 still requires separate validation.
 
 Common options: `--tempo`, `--repeat`, `--feedback-tolerance-deg` (0..2 degrees,
@@ -308,13 +321,18 @@ Built-in poses are uncalibrated, unloaded examples. Calibrate left and right han
 ## Single-command control
 
 `discrete_control` sends one full-hand position, current, or MIT command without
-`open_servo()`, a heartbeat, or automatic resend. It requires a powered 21-DOF
-Revo3 hand and an SDK-supported transport on Linux, macOS, or Windows.
+`open_servo()`, a heartbeat, or automatic resend. Hand and joint scopes use
+the connected layout's 13, 16, or 21 joints. On 13-axis hands, use three values for the index finger and two for each other finger. On 16- and 21-axis hands, use three and four values per finger, respectively. Thumb position, current, and MIT use J9–J12, J12–J15, or J16–J20 on 13-, 16-, or 21-axis hands, respectively.
+
+`streaming_control` and `mit_control` size their commands to the detected layout.
+The MIT plan defaults to J1 on 13/16-DOF devices. Use `--joint INDEX` to
+select a logical joint and `--range-fraction` to choose its target within
+the configured range. Supply `--speed-limit-rpm` when device limits are unavailable.
 
 The default reads the current pose without writing. Add `--run` to send the
 current pose in position mode, zero current in current mode, or the current
 pose with kp=1, kd=0.1 and zero velocity/feedforward current in MIT mode.
-Even these targets can change hand support or motor behavior; clear the workspace.
+These commands can change motor behavior or the hand’s ability to support objects. Before running them, remove obstacles from the fingers’ range of motion and ensure the hand is not grasping or supporting an object.
 Arrays use logical joint order, degrees, rpm, and mA; MIT's fifth array is
 feedforward current in mA. Firmware determines target retention. Closing the
 connection does not stop control; plan stopping with the documented safety API.
@@ -327,12 +345,28 @@ On an error, inspect state before retrying because a command may have taken effe
 The firmware update example now reports transfer progress. 100% means transfer
 completion; reconnect and read the installed firmware version to verify success.
 
-2.1.2 adds `--scope joint|finger|thumb`, matching `move_*`: joints 0–20, fingers 1=Index through 4=Pinky, and a separate thumb scope. Scoped commands write only selected joints. Finger/thumb writes are sequential, not atomic; inspect state after failure. These commands are read-only; add `--run` to write.
+2.1.2 adds `--scope joint|finger|thumb`, matching `move_*`: zero-based joints within the detected layout, fingers 1=Index through 4=Pinky, and a separate thumb scope. Scoped commands write only selected joints. Finger/thumb writes are sequential, not atomic; inspect state after failure. These commands are read-only; add `--run` to write.
 
 ```bash
 python python/revo3/discrete_control.py --scope joint --joint-index 0 --mode position
 python python/revo3/discrete_control.py --scope finger --finger-index 1 --mode mit
 ./c/build/demo/discrete_control --scope thumb --mode current
+```
+
+## Set protection current
+
+By default, `device_operations` only reads and prints the per-joint thresholds. All layouts accept whole mA from 101 through 600 (default 500). Choose one write below for a connected hand. Verify `joint_protect_current_ma` in a subsequent configuration snapshot. A write acknowledgment alone does not confirm the setting. The differential thumb motors share a threshold, so check both of the last two joints after setting either one.
+
+```cpp
+hand.config().set_all_joint_protect_current(500);
+// Or set J0 only:
+// hand.config().set_joint_protect_current(0, 500);
+```
+
+```c
+int rc = revo3_device_set_all_joint_protect_current(device, 500.0f);
+// Or set J0 only:
+// int rc = revo3_device_set_joint_protect_current(device, 0, 500.0f);
 ```
 
 ## Set the Slave ID (SDK 2.1.2)

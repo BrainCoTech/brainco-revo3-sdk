@@ -1,5 +1,6 @@
 #pragma once
 #include <revo3/revo3.hpp>
+#include "teaching_mode_check.hpp"
 #include "motion_profiles.hpp"
 #include <algorithm>
 #include <chrono>
@@ -20,8 +21,11 @@ inline volatile std::sig_atomic_t running = 1;
 inline void signal_handler(int) { running = 0; }
 inline bool flex(int j) { return j < 16 && j % 4 != 0; }
 struct Options {
+  std::string gesture;
+  int dof = 0;
   bool run = false, dump = false, left = false;
   double tempo = 1, tolerance = 0.1, minimum = 0, maximum = 60, frequency = 0.75, omega = 25;
+  double speed_limit_rpm = 0;
   int repeat = 1, cycles = 3;
   std::set<int> skipped;
   revo3::DiscoveryOptions discovery;
@@ -41,12 +45,16 @@ inline Options parse(int argc, char **argv) {
     if (key == "--help") {
       std::cout << "Offline preview by default. --run --port PORT --slave-id ID --side left|right\n"
                    "--tempo N --repeat N --skip-joints 2,12,20 --feedback-tolerance-deg 0..2\n"
+                   "--speed-limit-rpm RPM (required when device limits are unavailable)\n"
+                   "Finger: --gesture fist|point|victory|open --dof 13|16|21\n"
                    "Classic: --minimum DEG --maximum DEG --frequency HZ --cycles N --omega N\n";
       o.dump = true; continue;
     }
     if (++i >= argc) throw std::invalid_argument("Missing value: " + key);
     std::string value = argv[i];
     if (key == "--port") o.discovery.port = value;
+    else if (key == "--gesture" && !value.empty()) o.gesture = value;
+    else if (key == "--dof" && (value == "13" || value == "16" || value == "21")) o.dof = std::stoi(value);
     else if (key == "--side") {
       if (value != "left" && value != "right") throw std::invalid_argument("Invalid side");
       o.left = value == "left";
@@ -61,6 +69,7 @@ inline Options parse(int argc, char **argv) {
     } else {
       double n = numeric(value);
       if (key == "--tempo") o.tempo = n;
+      else if (key == "--speed-limit-rpm" && n > 0 && n <= 327.67) o.speed_limit_rpm = n;
       else if (key == "--feedback-tolerance-deg") o.tolerance = n;
       else if (key == "--minimum") o.minimum = n;
       else if (key == "--maximum") o.maximum = n;
@@ -143,19 +152,147 @@ inline void dump(const std::vector<Step> &steps) {
     if (i) std::cout << ',';
     std::cout << "{\"name\":\"" << s.name << "\",\"duration\":" << s.duration << ",\"hold\":" << s.hold
               << ",\"finger_delay\":" << s.delay << ",\"wave\":" << (s.wave ? "true" : "false") << ",\"positions_deg\":[";
-    for (int j = 0; j < 21; ++j) { if (j) std::cout << ','; std::cout << s.target[j]; }
+    for (size_t j = 0; j < s.target.size(); ++j) { if (j) std::cout << ','; std::cout << s.target[j]; }
     std::cout << "]}";
   }
   std::cout << "]\n";
 }
+inline void execute_segmented(revo3::Hand &hand, const Options &o, const std::string &kind,
+                            int count, const revo3::DeviceConfig &config) {
+  if (kind == "classic" || !o.skipped.empty())
+    throw std::runtime_error("Classic sine and --skip-joints require the 21-axis streaming profile");
+  double limit = o.speed_limit_rpm;
+  if (config.speed_limits_available) {
+    limit = 327.67;
+    for (int joint = 0; joint < count; ++joint) {
+      limit = std::min({limit, double(config.joint_max_speed_rpm[joint]),
+                        -double(config.joint_min_speed_rpm[joint])});
+    }
+  }
+  if (!(limit > 0 && limit <= 327.67))
+    throw std::runtime_error("Supply a valid --speed-limit-rpm when device speed limits are unavailable");
+  health(hand, o);
+  const auto state = hand.state().snapshot();
+  Values initial(state.motors.positions_deg, state.motors.positions_deg + count);
+  for (int joint = 0; joint < count; ++joint) {
+    const float lo = config.joint_min_position_deg[joint];
+    const float hi = config.joint_max_position_deg[joint];
+    if (!(lo <= hi && lo - o.tolerance <= initial[joint] && initial[joint] <= hi + o.tolerance))
+      throw std::runtime_error("Initial feedback is outside the configured limits");
+    initial[joint] = std::clamp(initial[joint], lo, hi);
+  }
+
+  const std::vector<std::vector<int>> groups = count == 13
+      ? std::vector<std::vector<int>>{{0, 1}, {2, 3}, {4, 5}, {7, 8}}
+      : std::vector<std::vector<int>>{{1, 2}, {4, 5}, {7, 8}, {10, 11}};
+  auto target = [&](const std::vector<int> &joints, float amplitude) {
+    auto positions = initial;
+    for (int joint : joints)
+      positions[joint] = std::min(initial[joint] + amplitude, config.joint_max_position_deg[joint]);
+    return positions;
+  };
+  const char *names[] = {"pinky", "ring", "middle", "index"};
+  std::vector<std::pair<std::string, Values>> steps;
+  auto gesture = revo3::Gesture::Open;
+  if (o.dof) {
+    gesture = o.gesture == "fist" ? revo3::Gesture::Fist :
+                         o.gesture == "point" ? revo3::Gesture::Point :
+                         o.gesture == "victory" ? revo3::Gesture::Victory : revo3::Gesture::Open;
+    auto positions = hand.motion().gesture_positions_deg(gesture);
+    if (positions != gesture_target(count, o.gesture))
+      throw std::runtime_error("SDK gesture differs from the offline preview");
+    if (positions.size() != static_cast<size_t>(count)) throw std::runtime_error("Invalid gesture layout");
+    for (int j = 0; j < count; ++j) {
+      const auto lo = config.joint_min_position_deg[j], hi = config.joint_max_position_deg[j];
+      if (!(lo <= positions[j] && positions[j] <= hi))
+        throw std::runtime_error("J" + std::to_string(j) + " target " + std::to_string(positions[j]) +
+                                 " deg outside [" + std::to_string(lo) + ", " + std::to_string(hi) + "]");
+    }
+    steps.emplace_back(o.gesture, positions);
+  } else if (kind == "opposition") {
+    std::cout << "Low-amplitude opposition approach; fingertip contact requires model-specific calibration.\n";
+    for (int finger = 3; finger >= 0; --finger) {
+      auto joints = groups[finger];
+      joints.push_back(count - 4);
+      steps.emplace_back(std::string("approach_") + names[finger], target(joints, 4));
+    }
+  } else {
+    if (kind == "dance") {
+      std::vector<int> flex_joints;
+      for (const auto &group : groups)
+        flex_joints.insert(flex_joints.end(), group.begin(), group.end());
+      steps.emplace_back("half_fist", target(flex_joints, 8));
+      steps.emplace_back("split_pose", target({flex_joints[0], flex_joints[1],
+                                               flex_joints[2], flex_joints[3]}, 6));
+    }
+    for (int finger = 0; finger < 4; ++finger)
+      steps.emplace_back(std::string("flex_") + names[finger], target(groups[finger], 5));
+  }
+  if (!o.dof && std::none_of(steps.begin(), steps.end(), [&](const auto &step) { return step.second != initial; }))
+    throw std::runtime_error("No available flexion travel in the selected joints");
+
+  auto current = initial;
+  bool moved = false;
+  auto move = [&](const std::string &label, const Values &positions) {
+    if (!running) throw std::runtime_error("Interrupted");
+    if (current == positions) return;
+    health(hand, o);
+    double travel = 0.0;
+    for (int j = 0; j < count; ++j) travel = std::max(travel, double(std::abs(current[j] - positions[j])));
+    const auto duration = std::chrono::milliseconds(
+        static_cast<long long>(std::ceil(1000 * std::max(0.8 / o.tempo, 1.875 * travel / (6 * limit)))));
+    moved = true;
+    auto op = o.dof && label != "return"
+        ? hand.motion().perform_gesture(gesture, revo3::MotionOptions::by_duration(duration))
+        : hand.motion().move_to(positions, duration);
+    if (op.wait(duration + std::chrono::seconds(3)) != revo3::OperationState::Succeeded) {
+      op.cancel();
+      throw std::runtime_error(label + " did not complete");
+    }
+    health(hand, o);
+    const auto feedback = hand.state().snapshot();
+    float error = 0.0f;
+    for (int j = 0; j < count; ++j)
+      error = std::max(error, std::abs(feedback.motors.positions_deg[j] - positions[j]));
+    std::cout << label << ": maximum tracking error " << error << " deg" << std::endl;
+    current = positions;
+  };
+  try {
+    for (int repeat = 0; repeat < o.repeat; ++repeat) {
+      for (const auto &step : steps) {
+        move(step.first, step.second);
+        move("return", initial);
+      }
+    }
+  } catch (...) {
+    if (moved) {
+      try { hand.motion().software_stop(); }
+      catch (const std::exception &e) { std::cerr << "Software stop unconfirmed: " << e.what() << '\n'; }
+    }
+    throw;
+  }
+}
+
 inline void execute(revo3::Hand &hand, const Options &o, const std::string &kind, std::vector<Step> steps) {
   auto layout = hand.joint_layout();
-  if (!layout || layout->joint_count != 21) throw std::runtime_error("Requires 21 joints");
+  if (!layout) throw std::runtime_error("Joint layout is unavailable");
   auto info = hand.device_info();
   if (info.hand_side != (o.left ? revo3::HandSide::Left : revo3::HandSide::Right)) throw std::runtime_error("Hand side mismatch");
   std::cout << "Device: " << info.serial_number << "; firmware=" << hand.firmware_info().controller_firmware_version << '\n';
   auto c = hand.config().snapshot();
-  if (c.software_stop_enabled || c.teaching_mode_enabled) throw std::runtime_error("Resolve software stop or zero-force mode first");
+  if (c.software_stop_enabled || revo3_example::teaching_mode_blocks_motion(c)) throw std::runtime_error("Resolve software stop or zero-force mode first");
+  if (o.dof && layout->joint_count != o.dof) throw std::runtime_error("Connected hand does not match --dof");
+  if (o.dof || layout->joint_count == 13 || layout->joint_count == 16) {
+    execute_segmented(hand, o, kind, layout->joint_count, c);
+    return;
+  }
+  if (layout->joint_count != 21) throw std::runtime_error("Unsupported joint layout");
+  if (!c.speed_limits_available) {
+    if (o.speed_limit_rpm <= 0)
+      throw std::runtime_error("Device speed limits unavailable. Supply an application limit with --speed-limit-rpm.");
+    c.joint_min_speed_rpm.fill(static_cast<float>(-o.speed_limit_rpm));
+    c.joint_max_speed_rpm.fill(static_cast<float>(o.speed_limit_rpm));
+  }
   health(hand,o);
   auto state = hand.state().snapshot();
   Values initial(state.motors.positions_deg,state.motors.positions_deg+21);
@@ -257,6 +394,17 @@ inline void execute(revo3::Hand &hand, const Options &o, const std::string &kind
 inline int main(const std::string &kind,int argc,char **argv) {
   try {
     auto options=parse(argc,argv); auto steps=profile(kind);
+    if (options.dof || !options.gesture.empty()) {
+      auto target = gesture_target(options.dof, options.gesture);
+      if (kind != "finger" || target.empty() || !options.skipped.empty())
+        throw std::invalid_argument("Use --gesture with --dof on the finger demo without skipped joints");
+      steps = {{options.gesture, target, 0.8, 0, 0, false}};
+      if (!options.run && !options.dump) {
+        std::cout << "Offline preview: " << options.gesture << " (deg), then return to initial pose\n";
+        dump(steps);
+        return 0;
+      }
+    }
     if(options.dump) {dump(steps);return 0;}
     if(!options.run) {
       std::cout << "Offline preview: " << kind << "; no connection opened\n";

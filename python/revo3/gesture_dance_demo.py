@@ -1,4 +1,4 @@
-"""Preview or run the Revo3 dance demo using the 2.x object API."""
+"""Preview or run the Revo3 dance demo using the object API."""
 
 from demo_motion import main
 

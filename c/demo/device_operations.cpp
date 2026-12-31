@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
+#include <string>
 
 int main(int argc, char **argv) {
   revo3::init_logging(LOG_LEVEL_INFO, true);
@@ -14,40 +16,51 @@ int main(int argc, char **argv) {
   bool reboot = false;
   bool run = false;
   int new_slave_id = 0;
-  for (int index = 1; index < argc; ++index) {
-    if (std::strcmp(argv[index], "--help") == 0 ||
-        std::strcmp(argv[index], "-h") == 0) {
-      std::printf("Usage: %s [PORT] [--calibrate] [--reboot] [--new-slave-id ID [--run]]\n", argv[0]);
-      std::printf("ID changes are read-only unless --run is given. Isolate the target hand first.\n");
-      return 0;
-    } else if (std::strcmp(argv[index], "--calibrate") == 0) {
-      calibrate = true;
-    } else if (std::strcmp(argv[index], "--reboot") == 0) {
-      reboot = true;
-    } else if (std::strcmp(argv[index], "--run") == 0) {
-      run = true;
-    } else if (std::strcmp(argv[index], "--new-slave-id") == 0) {
-      if (++index >= argc) {
-        std::fprintf(stderr, "--new-slave-id requires a value in 1..247\n");
-        return 1;
-      }
-      char *end = nullptr;
-      const long value = std::strtol(argv[index], &end, 0);
-      if (*end != '\0' || value < 1 || value > 247) {
-        std::fprintf(stderr, "--new-slave-id must be in 1..247\n");
-        return 1;
-      }
-      new_slave_id = static_cast<int>(value);
-    } else {
-      discovery.port = argv[index];
-    }
-  }
-  if (new_slave_id && (calibrate || reboot)) {
-    std::fprintf(stderr, "Do not combine an ID change with calibration or reboot\n");
-    return 1;
-  }
-
+  std::string action;
+  double timeout = 30;
   try {
+    for (int i = 1; i < argc; ++i) {
+      const std::string key = argv[i];
+      auto next = [&]() -> std::string {
+        if (++i >= argc) throw std::invalid_argument("Missing value for " + key);
+        return argv[i];
+      };
+      if (key == "--help" || key == "-h") {
+        std::puts("device_operations [--port PORT] [--slave-id ID] [--timeout SEC] "
+                  "[inspect|set-id --new-slave-id ID|calibrate|reboot] [--run]\n"
+                  "Isolate the target hand before changing ID. Writes require --run.");
+        return 0;
+      } else if (key == "--run") run = true;
+      else if (key == "--port") discovery.port = next();
+      else if (key == "--new-slave-id" || key == "--slave-id" || key == "--timeout") {
+        const auto value = next();
+        std::size_t end = 0;
+        if (key == "--timeout") {
+          timeout = std::stod(value, &end);
+          if (!std::isfinite(timeout) || timeout <= 0 || timeout > 2147483)
+            throw std::invalid_argument("Invalid operation timeout");
+        } else {
+          int id = std::stoi(value, &end, 0);
+          if (id < 1 || id > (key == "--slave-id" ? 255 : 247))
+            throw std::invalid_argument("Invalid slave ID");
+          if (key == "--slave-id") discovery.slave_id = id;
+          else new_slave_id = id;
+        }
+        if (end != value.size()) throw std::invalid_argument("Invalid " + key);
+      } else if (key == "inspect" || key == "set-id" || key == "calibrate" || key == "reboot" ||
+                 key == "--calibrate" || key == "--reboot") {
+        if (!action.empty()) throw std::invalid_argument("Choose one action");
+        action = key[0] == '-' ? key.substr(2) : key;
+      } else if (key.size() && key[0] != '-' && discovery.port.empty() && action.empty())
+        discovery.port = key;
+      else throw std::invalid_argument("Unexpected argument: " + key);
+    }
+    if (action == "set-id" && !new_slave_id) throw std::invalid_argument("set-id requires --new-slave-id ID");
+    if (!action.empty() && action != "set-id" && new_slave_id)
+      throw std::invalid_argument("Only set-id accepts --new-slave-id");
+    calibrate = action == "calibrate";
+    reboot = action == "reboot";
+    if ((calibrate || reboot) && !run) throw std::invalid_argument("Calibration and reboot require --run");
     revo3::Manager manager;
     auto hand = manager.connect_auto(discovery);
     // A later touch read failure does not discard successful motor reads.
@@ -68,6 +81,11 @@ int main(int argc, char **argv) {
       std::printf("Motor firmware: %s\n", version.c_str());
     }
     const auto config = hand.config().snapshot();
+    if (const auto layout = hand.joint_layout()) {
+      for (std::size_t j = 0; j < layout->joint_count; ++j)
+        std::printf("J%zu protection current: %.0f mA\n", j, config.joint_protect_current_ma.at(j));
+    }
+
     const auto runtime = hand.config().runtime_options();
     std::printf("DeviceConfig: slave=%u RS485=%u CANFD=%u buzzer=%s vibration=%s "
                 "power_on_auto_calibration=%s auto_clear_motor_faults=%s\n",
@@ -117,7 +135,7 @@ int main(int argc, char **argv) {
     if (reboot) {
       auto operation = hand.maintenance().reboot();
       std::printf("Reboot state=%d\n",
-                  static_cast<int>(operation.wait(30s)));
+                  static_cast<int>(operation.wait(std::chrono::milliseconds(std::llround(timeout * 1000)))));
     }
     return 0;
   } catch (const std::exception &error) {

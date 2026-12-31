@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import math
 
 from bc_revo3_sdk import main_mod as sdk
 
@@ -123,6 +124,12 @@ async def run(args: argparse.Namespace) -> None:
             f"({snapshot.timestamp.clock})"
         )
         print(f"Positions ({len(snapshot.positions_deg)}): {[round(value, 2) for value in snapshot.positions_deg]}")
+        print(f"Velocities ({len(snapshot.velocities_rpm)}): {[round(value, 2) for value in snapshot.velocities_rpm]}")
+        print(f"Currents ({len(snapshot.currents_ma)}): {[round(value, 2) for value in snapshot.currents_ma]}")
+        print(
+            f"Operating states ({len(snapshot.operating_states)}): "
+            f"{[f'0x{value:04X}' for value in snapshot.operating_states]}"
+        )
 
         health = await hand.health.snapshot()
         active_errors = active_motor_faults(health.motor_fault_codes)
@@ -137,8 +144,6 @@ async def run(args: argparse.Namespace) -> None:
                 health,
                 strict=args.strict_health or not args.allow_unhealthy,
             )
-            if layout.joint_count != 21:
-                raise RuntimeError("Motion currently requires a supported 21-joint layout")
             if args.speed is not None and (args.move_finger or args.move_thumb):
                 raise RuntimeError("--speed is supported by move_to and move_joint only")
             duration = args.duration
@@ -164,10 +169,14 @@ async def run(args: argparse.Namespace) -> None:
                     dt=args.dt,
                 )
             elif args.move_thumb:
-                thumb_targets = list(snapshot.positions_deg[16:21])
-                thumb_targets[1] = args.angle
-                thumb_targets[2] = args.angle
-                thumb_targets[4] = args.angle
+                if layout.joint_count in (13, 16):
+                    thumb_start = 9 if layout.joint_count == 13 else 12
+                    thumb_targets = list(snapshot.positions_deg[thumb_start:layout.joint_count])
+                    thumb_targets[-1] = args.angle
+                else:
+                    thumb_targets = list(snapshot.positions_deg[16:21])
+                    for index in (1, 2, 4):
+                        thumb_targets[index] = args.angle
                 motion = await hand.motion.move_thumb(
                     thumb_targets,
                     duration=duration,
@@ -176,11 +185,18 @@ async def run(args: argparse.Namespace) -> None:
                     dt=args.dt,
                 )
             else:
-                flex_angle = args.angle if args.angle != 30.0 else 45.0
+                flex_angle = args.angle
                 print(f"Phase 1: Flexing fingers to {flex_angle:.1f}°...")
                 targets = list(snapshot.positions_deg)  # degrees
-                # Flex MCP (1, 5, 9, 13) and PIP (2, 6, 10, 14) joints for 4 fingers (Pinky..Index)
-                for joint in (1, 2, 5, 6, 9, 10, 13, 14):
+                flex_joints = {
+                    13: (0, 1, 2, 3, 4, 5, 7, 8),
+                    16: (1, 2, 4, 5, 7, 8, 10, 11),
+                    21: (1, 2, 5, 6, 9, 10, 13, 14),
+                }[layout.joint_count]
+                config = await hand.config.snapshot()
+                for joint in flex_joints:
+                    if not config.joint_min_position_deg[joint] <= flex_angle <= config.joint_max_position_deg[joint]:
+                        raise ValueError(f"Flexion target is outside the configured limits for J{joint}")
                     targets[joint] = flex_angle
                 motion = await hand.motion.move_to(
                     targets,
@@ -229,7 +245,7 @@ async def run(args: argparse.Namespace) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Quickstart demo for Revo3 hand.")
+    parser = argparse.ArgumentParser(allow_abbrev=False, description="Quickstart demo for Revo3 hand.")
     parser.add_argument("positional_port", nargs="?", help="Optional serial or CAN port (e.g. /dev/ttyUSB0)")
     parser.add_argument("--port", help="Serial or CAN port (e.g. /dev/ttyUSB0)")
     parser.add_argument("--slave-id", type=lambda value: int(value, 0))
@@ -244,8 +260,7 @@ def parse_args() -> argparse.Namespace:
         "--angle", "--deg", "--flexion",
         dest="angle",
         type=float,
-        default=30.0,
-        help="Target angle in degrees (e.g. 20 for 20 deg flexion)"
+        help="Target in degrees (default: 45 for --move, 30 for other scopes)"
     )
     timing = parser.add_mutually_exclusive_group()
     timing.add_argument("--duration", type=float)
@@ -266,6 +281,12 @@ def parse_args() -> argparse.Namespace:
         help="Allow motion despite Health or State faults after independent verification",
     )
     args = parser.parse_args()
+    if args.angle is not None and not math.isfinite(args.angle):
+        parser.error("--angle requires a finite angle")
+    if args.angle is not None and not (args.move or args.move_joint or args.move_finger or args.move_thumb):
+        parser.error("--angle requires a motion scope")
+    if args.angle is None:
+        args.angle = 45.0 if args.move else 30.0
     if not args.port and args.positional_port:
         args.port = args.positional_port
     if (args.kp is None) != (args.kd is None):

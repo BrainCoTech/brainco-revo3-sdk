@@ -9,6 +9,7 @@ if _current_dir not in sys.path:
     sys.path.insert(0, _current_dir)
 
 from logger import getLogger
+from utils import enum_name, int_to_baudrate as convert_baudrate
 
 logger = getLogger(logging.INFO)
 
@@ -47,19 +48,7 @@ def int_to_baudrate(value: int):
     if sdk is None:
         return None
 
-    baud_cls = getattr(sdk, "Rs485Baudrate", None)
-    baudrate_map = {
-        1000000: baud_cls.Baud1Mbps,
-        2000000: baud_cls.Baud2Mbps,
-        3000000: baud_cls.Baud3Mbps,
-        5000000: baud_cls.Baud5Mbps,
-    }
-    if value in baudrate_map:
-        return baudrate_map[value]
-
-    raise ValueError(
-        f"Invalid RS485 baudrate: {value} bps. Supported values: [1000000, 2000000, 3000000, 5000000]"
-    )
+    return convert_baudrate(value, sdk.Rs485Baudrate)
 
 
 def parse_modbus_baudrate(value):
@@ -133,7 +122,7 @@ def get_model_name(model) -> str:
         "Basic": "Revo3 Basic (13 DoF)",
         "BasicTouch": "Revo3 Basic Touch (13 DoF)",
     }
-    name = str(model).rsplit(".", 1)[-1] if hasattr(model, "int_value") else ""
+    name = enum_name(model) if hasattr(model, "int_value") else ""
     if name in descriptions:
         return descriptions[name]
 

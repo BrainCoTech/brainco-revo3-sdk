@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import platform
+import re
 import sys
 import tempfile
 import threading
@@ -37,7 +38,19 @@ def environment_report(check_imports=False):
             entry["version"] = None
         if check_imports:
             try:
-                importlib.import_module(module)
+                loaded = importlib.import_module(module)
+                if distribution == "bc-revo3-sdk":
+                    entry["module_path"] = loaded.__file__
+                    getter = getattr(loaded, "get_sdk_version", None)
+                    native_version = str(getter()) if callable(getter) else "unknown"
+                    entry["native_version"] = native_version
+                    release = re.match(r"^2\.(\d+)\.\d+(?:[-+].*)?$", native_version)
+                    if release is None or int(release[1]) < 4:
+                        entry["compatibility_error"] = (
+                            f"The GUI requires bc-revo3-sdk >=2.4.0,<3. Loaded native SDK "
+                            f"{native_version} from {entry['module_path']}. "
+                            "Select a compatible SDK in this Python environment and rerun --check."
+                        )
                 entry["import_ok"] = True
             except Exception as error:
                 entry.update(import_ok=False, error=f"{type(error).__name__}: {error}")

@@ -212,7 +212,8 @@ def create_init_parser(prog_name: Optional[str] = None) -> argparse.ArgumentPars
     return parser
 
 
-async def parse_args_and_init(argv: List[str], extra_parser: Optional[argparse.ArgumentParser] = None) -> tuple:
+async def parse_args_and_init(argv: List[str], extra_parser: Optional[argparse.ArgumentParser] = None,
+                              *, strict: bool = False) -> tuple:
     """Parse command-line initialization args and return a Revo3 Hand context."""
     prog_name = os.path.basename(argv[0]) if argv else "program"
     if "-h" in argv[1:] or "--help" in argv[1:]:
@@ -221,11 +222,16 @@ async def parse_args_and_init(argv: List[str], extra_parser: Optional[argparse.A
         print_init_usage(prog_name)
         raise SystemExit(0)
     init_parser = create_init_parser(prog_name)
+    if strict:
+        init_parser.allow_abbrev = False
     init_args, remaining = init_parser.parse_known_args(argv[1:])
 
     extra_args = None
     if extra_parser:
         extra_args, remaining = extra_parser.parse_known_args(remaining)
+
+    if strict and remaining:
+        init_parser.error(f"Unrecognized arguments: {' '.join(remaining)}. Use --modbus PORT BAUD SLAVE.")
 
     if init_args.modbus:
         port, baud, slave = init_args.modbus

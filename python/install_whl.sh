@@ -3,7 +3,7 @@ set -e
 
 # BrainCo Revo3 SDK - Install .whl from OSS
 # Usage: bash install_whl.sh [version]
-# Example: bash install_whl.sh 2.1.2
+# Example: bash install_whl.sh 2.4.0
 
 OSS_BASE="https://app.brainco.cn/universal/bc-revo3-sdk/libs"
 
@@ -11,7 +11,7 @@ OSS_BASE="https://app.brainco.cn/universal/bc-revo3-sdk/libs"
 if [ -n "$1" ]; then
   VERSION="$1"
 else
-  VERSION="2.3.5"
+  VERSION="2.4.0"
 fi
 
 # Cargo prerelease versions use SemVer spelling while wheel filenames use
@@ -66,16 +66,10 @@ if [ "$HTTP_CODE" != "200" ]; then
   echo "Error: v${VERSION} not found on OSS (HTTP $HTTP_CODE)"
   echo "URL: $WHL_URL"
   echo ""
-  echo "Try: pip3 install bc-revo3-sdk==${VERSION}  (from PyPI)"
+  echo "For a preview build, install the matching local wheel with python -m pip install PATH_TO_WHEEL."
   exit 1
 fi
 
 echo "Downloading: $WHL_URL"
-# Add --break-system-packages if pip supports it (for PEP 668)
-PIP_FLAGS=""
-if pip3 install --help | grep -q "break-system-packages"; then
-  PIP_FLAGS="--break-system-packages"
-fi
-
-pip3 install $PIP_FLAGS "$WHL_URL"
+python -m pip install "$WHL_URL"
 echo "Done. bc-revo3-sdk v${VERSION} installed."

@@ -1,5 +1,2 @@
-#include "../common/motion_demo.hpp"
-
-int main(int argc, char **argv) {
-  return revo3_motion_demo::main("finger", argc, argv);
-}
+// Compatibility entry point. Use finger_gesture_demo.cpp for new integrations.
+#include "finger_gesture_demo.cpp"

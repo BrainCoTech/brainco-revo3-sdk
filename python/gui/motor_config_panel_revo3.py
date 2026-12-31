@@ -1,3 +1,5 @@
+import asyncio
+
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton,
     QScrollArea, QFrame, QGroupBox, QComboBox, QCheckBox, QDoubleSpinBox, QSlider, QSpinBox
@@ -6,14 +8,16 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QColor, QPen
 from .i18n import tr
 from .styles import COLORS
+from .constants import REVO3_ULTRA_JOINT_COUNT, compact_joint_groups, compact_joint_label
 
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from common_imports import sdk, run_async, logger
+from .motor_control_panel_revo3 import run_async as submit_async
 
 from .motor_control_panel_revo3 import (
-    create_joint_label, get_revo3_finger_names, get_revo3_finger_motors
+    get_revo3_finger_names, get_revo3_finger_motors, MOTOR_JOINT_LABELS
 )
 
 # Parameter Type ID
@@ -21,10 +25,15 @@ MODE_JOINT_PROTECT = 1
 MODE_POS_LIMITS = 2
 MODE_SPEED_LIMITS = 3
 
+PROTECTION_MIN_MA = 101
+PROTECTION_MAX_MA = 600
+PROTECTION_CURRENT_SETTLE_SECONDS = 0.1
+PROTECTION_CURRENT_READ_ATTEMPTS = 3
+
 PARAM_DEF = {
-    MODE_POS_LIMITS: (tr("position_limits"), -327.68, 327.67, "°"),
-    MODE_SPEED_LIMITS: (tr("speed_limits"), 0.0, 110.0, "rpm"),
-    MODE_JOINT_PROTECT: (tr("joint_protect_current"), 0.0, 2000.0, "mA"),
+    MODE_POS_LIMITS: ("position_limits", -327.68, 327.67, "°"),
+    MODE_SPEED_LIMITS: ("speed_limits", 0.0, 110.0, "rpm"),
+    MODE_JOINT_PROTECT: ("joint_protect_current", PROTECTION_MIN_MA, PROTECTION_MAX_MA, "mA"),
 }
 
 class QRangeSlider(QWidget):
@@ -141,13 +150,13 @@ class QRangeSlider(QWidget):
 
 class ConfigSlider(QWidget):
     """Slider and spinbox for a single motor setting"""
-    def __init__(self, motor_id, set_callback):
+    def __init__(self, motor_id, set_callback, compact=False):
         super().__init__()
         self.motor_id = motor_id
         self.set_callback = set_callback
+        self.compact = compact
         self.current_mode = MODE_POS_LIMITS
         self._slider_scale = 10.0
-        self._position_readback = None
         self._setup_ui()
 
     def _setup_ui(self):
@@ -155,7 +164,13 @@ class ConfigSlider(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
 
-        self.id_label = create_joint_label(self.motor_id)
+        joint = MOTOR_JOINT_LABELS.get(self.motor_id, "")
+        label_text = f"M{self.motor_id:02d} {joint}" if joint else f"M{self.motor_id:02d}"
+        if self.compact:
+            label_text = f"J{self.motor_id}"
+        self.id_label = QLabel(label_text)
+        self.id_label.setFixedWidth(65)
+        self.id_label.setStyleSheet("font-size: 11px; font-weight: bold;")
         layout.addWidget(self.id_label)
 
         # Min spinbox
@@ -191,20 +206,24 @@ class ConfigSlider(QWidget):
         _, min_val, max_val, suffix = PARAM_DEF[mode_id]
 
         position_limits = mode_id == MODE_POS_LIMITS
+        read_only_limits = mode_id in (MODE_POS_LIMITS, MODE_SPEED_LIMITS)
+        self._slider_scale = 1 if mode_id == MODE_JOINT_PROTECT else 10
+
         self.single_slider.setRange(int(min_val * self._slider_scale), int(max_val * self._slider_scale))
         self.range_slider.setRange(min_val, max_val)
-        self.range_slider.setEnabled(not position_limits)
+        self.range_slider.setEnabled(not read_only_limits)
 
         for sp in [self.spin_min, self.spin_max]:
             sp.blockSignals(True)
             sp.setDecimals(2 if position_limits else 0)
             sp.setRange(min_val, max_val)
-            sp.setReadOnly(position_limits)
+            sp.setReadOnly(read_only_limits)
             sp.setSuffix(f" {suffix}")
-            sp.setSingleStep(100.0 if mode_id == MODE_JOINT_PROTECT else 1.0)
+            sp.setSingleStep(1.0)
             sp.blockSignals(False)
 
         if mode_id == MODE_JOINT_PROTECT:
+            self.set_value_silently(500.0)
             self.spin_min.hide()
             self.range_slider.hide()
             self.single_slider.show()
@@ -232,19 +251,6 @@ class ConfigSlider(QWidget):
         self.spin_max.blockSignals(False)
         self.single_slider.blockSignals(False)
         self.range_slider.blockSignals(False)
-
-    def set_position_readback(self, limits):
-        self._position_readback = limits
-        self.update_readback_tooltip()
-
-    def update_readback_tooltip(self):
-        if self._position_readback is None:
-            self.id_label.setToolTip("")
-            return
-        minimum, maximum = self._position_readback
-        self.id_label.setToolTip(
-            tr("position_limit_readback").format(minimum=minimum, maximum=maximum)
-        )
 
     def _on_single_slider_value_changed(self, val):
         if not self.spin_max.signalsBlocked():
@@ -295,7 +301,7 @@ class ConfigSlider(QWidget):
             self.set_callback(self.motor_id, self.current_mode, high, low)
 
 class ConfigFingerGroup(QGroupBox):
-    def __init__(self, name, motor_ids, set_callback):
+    def __init__(self, name, motor_ids, set_callback, compact=False):
         super().__init__(name)
         self.motor_ids = motor_ids
         self.sliders = {}
@@ -320,7 +326,7 @@ class ConfigFingerGroup(QGroupBox):
         layout.setSpacing(6)
 
         for motor_id in motor_ids:
-            slider = ConfigSlider(motor_id, set_callback)
+            slider = ConfigSlider(motor_id, set_callback, compact=compact)
             layout.addWidget(slider)
             self.sliders[motor_id] = slider
 
@@ -331,6 +337,9 @@ class ConfigFingerGroup(QGroupBox):
 
 class Revo3MotorConfigPanel(QWidget):
     """Separate panel to configure Revo3 motor protection & limits"""
+    config_read = Signal(object)
+    refresh_finished = Signal(object, object, object)
+    write_finished = Signal(object, object, object, object)
 
     def __init__(self):
         super().__init__()
@@ -343,17 +352,34 @@ class Revo3MotorConfigPanel(QWidget):
         self._parameters_ready = False
         self.finger_groups = {}
         self.all_sliders = {}
+        self.joint_count = REVO3_ULTRA_JOINT_COUNT
+        self._layout_key = None
 
         self.auto_refresh_timer = QTimer(self)
         self.auto_refresh_timer.timeout.connect(self._on_refresh_data)
         self.auto_refresh_timer.setInterval(3000)  # 3 seconds as requested
 
         self._setup_ui()
+        self.refresh_finished.connect(self._finish_refresh)
+        self.write_finished.connect(self._finish_write)
+        self._reset_requests()
+
+    def _reset_requests(self):
+        self._refresh_token = self._write_token = None
+        self.max_continuous_current_btn.setEnabled(True)
 
     def set_device(self, device, slave_id, device_info, protocol, shared_data=None):
+        self._reset_requests()
         self.device = device
         self.slave_id = slave_id
         self.shared_data = shared_data
+        self._show_current_write_result("")
+        joint_layout = getattr(device, "joint_layout", None)
+        self._configure_groups(joint_layout)
+        compact = self.joint_count != REVO3_ULTRA_JOINT_COUNT
+        self.calib_current_btn.setEnabled(not compact)
+        self.calib_current_spin.setEnabled(not compact)
+        self.calib_current_btn.setToolTip(tr("compact_calibration_unverified") if compact else "")
         self.consecutive_failures = 0
         self._set_parameter_state(False)
         if self.auto_refresh_cb.isChecked() and self.isVisible():
@@ -361,14 +387,33 @@ class Revo3MotorConfigPanel(QWidget):
         self._on_refresh_data()
 
     def clear_device(self):
+        self._reset_requests()
         self.device = None
         self.consecutive_failures = 0
         self.auto_refresh_timer.stop()
+        self._show_current_write_result("")
         self._set_parameter_state(False)
 
     def update_texts(self):
-        for slider in self.all_sliders.values():
-            slider.update_readback_tooltip()
+        if hasattr(self, "mode_combo"):
+            for index in range(self.mode_combo.count()):
+                mode_id = self.mode_combo.itemData(index)
+                if mode_id in PARAM_DEF:
+                    self.mode_combo.setItemText(index, tr(PARAM_DEF[mode_id][0]))
+        if hasattr(self, "refresh_btn"):
+            self.refresh_btn.setText(tr("read_parameters"))
+        if hasattr(self, "auto_refresh_cb"):
+            self.auto_refresh_cb.setText(tr("auto_refresh"))
+        if hasattr(self, "all_joint_protect_current_label"):
+            self.all_joint_protect_current_label.setText(tr("all_joint_protect_current"))
+            self.max_continuous_current_spin.setToolTip(tr("all_joint_current_readback_hint"))
+        for group in self.finger_groups.values():
+            title_key = getattr(group, "_title_key", None)
+            if title_key:
+                group.setTitle(tr(title_key))
+        if self.joint_count == 16:
+            for joint, slider in self.all_sliders.items():
+                slider.id_label.setText(compact_joint_label(joint, self.joint_count))
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -380,7 +425,7 @@ class Revo3MotorConfigPanel(QWidget):
 
         self.mode_combo = QComboBox()
         for mode_id, data in PARAM_DEF.items():
-            self.mode_combo.addItem(data[0], mode_id)
+            self.mode_combo.addItem(tr(data[0]), mode_id)
         self.mode_combo.setCurrentIndex(0) # Default to Position Limits
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         top_bar.addWidget(self.mode_combo)
@@ -403,29 +448,20 @@ class Revo3MotorConfigPanel(QWidget):
         self.parameter_status.hide()
         layout.addWidget(self.parameter_status)
 
+        self.current_write_status = QLabel()
+        self.current_write_status.setWordWrap(True)
+        self.current_write_status.hide()
+        layout.addWidget(self.current_write_status)
+
         # --- 2x3 Grid layout for joints ---
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
 
         container = QWidget()
-        grid = QGridLayout()
+        grid = self._joint_grid = QGridLayout(container)
         grid.setSpacing(8)
-        container.setLayout(grid)
-
-        finger_names = get_revo3_finger_names()
-        finger_motors = get_revo3_finger_motors()
-
-        for i, name in enumerate(finger_names):
-            motor_ids = finger_motors[name]
-            group = ConfigFingerGroup(name, motor_ids, self._on_set_single_parameter)
-            self.finger_groups[name] = group
-            for m, s in group.sliders.items():
-                self.all_sliders[m] = s
-
-            row = 0 if i < 3 else 1
-            col = i if i < 3 else i - 3
-            grid.addWidget(group, row, col)
+        self._configure_groups(None)
 
         # Build 6th slot container (row 1, col 2)
         slot6_container = QWidget()
@@ -527,6 +563,7 @@ class Revo3MotorConfigPanel(QWidget):
             row_w.addWidget(btn)
             row_w.addStretch()
             g_layout.addLayout(row_w)
+            return lbl
 
         self.calib_current_spin = QDoubleSpinBox()
         self.calib_current_spin.setRange(0.0, 1024.0)
@@ -537,18 +574,20 @@ class Revo3MotorConfigPanel(QWidget):
         add_global_row(tr("calibration_current"), self.calib_current_spin, self.calib_current_btn, self._on_set_calibration_current)
 
         self.max_continuous_current_spin = QDoubleSpinBox()
-        self.max_continuous_current_spin.setRange(0.0, 5000.0)
-        self.max_continuous_current_spin.setSingleStep(100.0)
+        self.max_continuous_current_spin.setRange(PROTECTION_MIN_MA, PROTECTION_MAX_MA)
+        self.max_continuous_current_spin.setValue(500.0)
+        self.max_continuous_current_spin.setSingleStep(1.0)
         self.max_continuous_current_spin.setSuffix(" mA")
-        self.max_continuous_current_spin.setDecimals(1)
-        self.max_continuous_current_spin.setToolTip("Write-only: applies to all joints; no device readback")
+        self.max_continuous_current_spin.setDecimals(0)
+        self.max_continuous_current_spin.setToolTip(tr("all_joint_current_readback_hint"))
         self.max_continuous_current_btn = QPushButton(tr("btn_set"))
-        add_global_row(
-            tr("max_continuous_current"),
+        self.all_joint_protect_current_label = add_global_row(
+            tr("all_joint_protect_current"),
             self.max_continuous_current_spin,
             self.max_continuous_current_btn,
-            self._on_set_max_continuous_current,
+            self._on_set_all_joint_protect_current,
         )
+        self.all_joint_protect_current_label.setWordWrap(True)
 
         g_layout.addStretch()
         slot6_layout.addWidget(self.global_group)
@@ -562,6 +601,42 @@ class Revo3MotorConfigPanel(QWidget):
 
         scroll.setWidget(container)
         layout.addWidget(scroll)
+
+    def _configure_groups(self, layout):
+        count = layout.joint_count if layout else REVO3_ULTRA_JOINT_COUNT
+        compact = count != REVO3_ULTRA_JOINT_COUNT
+        key = (layout.layout_id, count) if compact else ("Revo3Ultra21", count)
+        if self._layout_key == key:
+            return
+        self._layout_key = key
+        self.joint_count = count
+        for group in self.finger_groups.values():
+            self._joint_grid.removeWidget(group)
+            group.deleteLater()
+        self.finger_groups.clear()
+        self.all_sliders.clear()
+        if compact:
+            groups = [
+                (f"finger_{name}" if name else "compact_joints", tr(f"finger_{name}") if name else tr("compact_joints"), joints)
+                for name, joints in compact_joint_groups(layout)
+            ]
+        else:
+            mapping = get_revo3_finger_motors()
+            groups = [(None, name, mapping[name]) for name in get_revo3_finger_names()]
+        for index, (title_key, name, joints) in enumerate(groups):
+            group = ConfigFingerGroup(name, joints, self._on_set_single_parameter, compact=compact)
+            group._title_key = title_key
+            group.update_mode(self.current_mode)
+            self.finger_groups[name] = group
+            self.all_sliders.update(group.sliders)
+            if compact and count != 16:
+                self._joint_grid.addWidget(group, 0, 0, 2, 2)
+            else:
+                self._joint_grid.addWidget(group, *divmod(index, 3))
+        if count == 16:
+            for slider in self.all_sliders.values():
+                slider.id_label.setFixedWidth(86)
+        self.update_texts()
 
     def _on_auto_refresh_changed(self, state):
         if state == Qt.Checked and self.device and self.isVisible():
@@ -600,36 +675,125 @@ class Revo3MotorConfigPanel(QWidget):
         if not self.device:
             return
         val = self.calib_current_spin.value()
-        run_async(lambda: self.device.set_calibration_current(self.slave_id, val))
-        print(f"[Config] Calibration current set to {val} mA")
+        try:
+            run_async(
+                lambda: self.device.set_calibration_current(self.slave_id, val),
+                raise_exception=True,
+            )
+            print(f"[Config] Calibration current set to {val} mA")
+        except Exception as error:
+            self.parameter_status.setText(str(error))
+            self.parameter_status.setVisible(True)
+            logger.warning("Calibration current write failed: %s", error)
 
-    def _on_set_max_continuous_current(self):
-        if not self.device:
-            return
-        val = self.max_continuous_current_spin.value()
-        run_async(
-            lambda: self.device.set_max_continuous_current(self.slave_id, val)
-        )
-        print(f"[Config] Max continuous current set to {val} mA")
+    def _on_set_all_joint_protect_current(self):
+        if self.device:
+            self._write_and_confirm_protection_current(self.max_continuous_current_spin.value())
 
     def _on_set_single_parameter(self, motor_id, mode, val, sister_val):
-        if not self.device:
-            return
-        if not getattr(self, "_parameters_ready", True):
-            return
+        if self.device and self._parameters_ready and mode == MODE_JOINT_PROTECT:
+            self._write_and_confirm_protection_current(val, joint=motor_id)
 
-        if mode == MODE_JOINT_PROTECT:
-            run_async(lambda: self.device.set_joint_protect_current(self.slave_id, motor_id, val))
-        elif mode == MODE_SPEED_LIMITS:
-            run_async(lambda: self.device.set_joint_speed_limits(
-                self.slave_id, motor_id, int(sister_val), int(val)))
+    def _show_current_write_result(self, message):
+        self.current_write_status.setText(message)
+        self.current_write_status.setVisible(bool(message))
+
+    def _write_and_confirm_protection_current(self, current_ma, joint=None):
+        device = self.device
+        slave_id = self.slave_id
+        if not (PROTECTION_MIN_MA <= current_ma <= PROTECTION_MAX_MA and float(current_ma).is_integer()):
+            self._show_current_write_result(tr("invalid_protection_current"))
+            return
+        expected_ma = int(current_ma)
+        if joint is None:
+            joints = range(self.joint_count)
+        elif joint in (self.joint_count - 2, self.joint_count - 1):
+            joints = (self.joint_count - 2, self.joint_count - 1)
+        else:
+            joints = (joint,)
+        target = (
+            tr("all_joint_protect_current") if joint is None else f"J{joint} {tr('joint_protect_current')}"
+        )
+
+        if self._write_token is not None:
+            return
+        token = self._write_token = object()
+        self._refresh_token = None
+        self._set_parameter_state(False)
+        self.max_continuous_current_btn.setEnabled(False)
+        self._show_current_write_result("")
+        count = self.joint_count
+
+        async def write():
+            if token is not self._write_token:
+                return
+            stage = "joint_current_write_failed"
+            try:
+                if joint is None:
+                    await device.set_all_joint_protect_current(slave_id, expected_ma)
+                else:
+                    await device.set_joint_protect_current(slave_id, joint, expected_ma)
+                if token is not self._write_token:
+                    return
+                stage = "joint_current_readback_failed"
+                result = await self._read_back_protection_current(
+                    device, slave_id, joints, expected_ma, joint is None, count, token
+                )
+            except Exception as error:
+                self.write_finished.emit(token, (target, expected_ma), None, (stage, error))
+            else:
+                self.write_finished.emit(token, (target, expected_ma), result, None)
+
+        submit_async(write)
+
+    def _finish_write(self, token, request, result, failure):
+        if token is not self._write_token:
+            return
+        self._write_token = None
+        self.max_continuous_current_btn.setEnabled(True)
+        target, expected_ma = request
+        if failure:
+            stage, error = failure
+            self._set_parameter_state(False, str(error))
+            self._show_current_write_result(tr(stage).format(target=target, error=error))
+            logger.warning("Protection current for %s: %s", target, error)
+            return
+        config, differences = result
+        try:
+            self._apply_config_snapshot(config)
+        except (AttributeError, ValueError, TypeError) as error:
+            self._set_parameter_state(False, tr("parameter_refresh_failed"))
+            self._show_current_write_result(tr("joint_current_readback_failed").format(target=target, error=error))
+            return
+        if differences:
+            actual = ", ".join(f"J{index}={value:g} mA" for index, value in differences)
+            self._show_current_write_result(
+                tr("joint_current_readback_mismatch").format(target=target, expected=expected_ma, actual=actual)
+            )
+            logger.warning("Protection current for %s: expected %s mA, read %s", target, expected_ma, actual)
+        else:
+            self._show_current_write_result(tr("joint_current_confirmed").format(target=target, value=expected_ma))
+            logger.info("Protection current for %s confirmed at %s mA", target, expected_ma)
+
+    async def _read_back_protection_current(self, device, slave_id, joints, expected_ma, wait_before_read, count, token):
+        for attempt in range(PROTECTION_CURRENT_READ_ATTEMPTS):
+            if wait_before_read or attempt:
+                await asyncio.sleep(PROTECTION_CURRENT_SETTLE_SECONDS)
+            if token is not self._write_token:
+                return None
+            config = await device.get_config_snapshot(slave_id)
+            values = config.joint_protect_current_ma
+            if len(values) != count:
+                raise ValueError(f"Expected {count} joint protection current values")
+            differences = [(index, values[index]) for index in joints if values[index] != expected_ma]
+            if not differences:
+                break
+        return config, differences
 
     def _set_parameter_state(self, ready, message=""):
         self._parameters_ready = ready
         for slider in self.all_sliders.values():
             slider.setEnabled(ready)
-            if not ready:
-                slider.set_position_readback(None)
         self.parameter_status.setText(message)
         self.parameter_status.setVisible(bool(message))
 
@@ -640,48 +804,80 @@ class Revo3MotorConfigPanel(QWidget):
         if self.shared_data and not self.shared_data.is_running:
             return
 
-        message = ""
-        try:
-            config = run_async(lambda: device.get_config_snapshot(self.slave_id))
-            if config is None:
-                self._set_parameter_state(False)
-                return
-            if self.current_mode == MODE_JOINT_PROTECT:
-                if not hasattr(config, "joint_protect_current_ma"):
-                    self._set_parameter_state(False, tr("joint_protect_sdk_required"))
-                    return
-                values = list(config.joint_protect_current_ma)
-                if len(values) != 21:
-                    raise ValueError("Expected 21 joint protection current values")
-                for joint, value in enumerate(values):
-                    if joint in self.all_sliders:
-                        self.all_sliders[joint].set_value_silently(value)
-            elif self.current_mode == MODE_POS_LIMITS:
-                message = tr("position_limits_read_only")
-                min_pos = list(config.joint_min_position_deg)
-                max_pos = list(config.joint_max_position_deg)
-                if len(min_pos) != 21 or len(max_pos) != 21:
-                    raise ValueError("Expected 21 joint position limits")
-                for i in self.all_sliders:
-                    slider = self.all_sliders[i]
-                    slider.set_value_silently(max_pos[i], min_pos[i])
-                    slider.set_position_readback((min_pos[i], max_pos[i]))
-            elif self.current_mode == MODE_SPEED_LIMITS:
-                min_spd = list(config.joint_min_speed_rpm)
-                max_spd = list(config.joint_max_speed_rpm)
-                if len(min_spd) != 21 or len(max_spd) != 21:
-                    raise ValueError("Expected 21 joint speed limits")
-                for i in self.all_sliders:
-                    self.all_sliders[i].set_value_silently(max_spd[i], min_spd[i])
-        except Exception as error:
-            self._set_parameter_state(False, tr("parameter_refresh_failed"))
-            self.consecutive_failures += 1
-            logger.warning(
-                "[MotorConfig] Refresh failed (%s consecutive): %s",
-                self.consecutive_failures,
-                error,
-            )
+        if self._refresh_token is not None or self._write_token is not None:
             return
+        token = self._refresh_token = object()
+        slave_id = self.slave_id
+
+        async def refresh():
+            if token is not self._refresh_token:
+                return
+            try:
+                config = await device.get_config_snapshot(slave_id)
+            except Exception as error:
+                self.refresh_finished.emit(token, None, error)
+            else:
+                self.refresh_finished.emit(token, config, None)
+
+        submit_async(refresh)
+
+    def _finish_refresh(self, token, config, error):
+        if token is not self._refresh_token:
+            return
+        self._refresh_token = None
+        if error is None:
+            try:
+                self._apply_config_snapshot(config)
+                return
+            except (AttributeError, ValueError, TypeError) as exc:
+                error = exc
+        self._set_parameter_state(False, tr("parameter_refresh_failed"))
+        self.consecutive_failures += 1
+        logger.warning("[MotorConfig] Refresh failed (%s consecutive): %s", self.consecutive_failures, error)
+
+    def _apply_config_snapshot(self, config):
+        message = ""
+        count = self.joint_count
+        if hasattr(self, "config_read"):
+            self.config_read.emit(config)
+        if self.current_mode == MODE_JOINT_PROTECT:
+            if not hasattr(config, "joint_protect_current_ma"):
+                self._set_parameter_state(False, tr("joint_protect_sdk_required"))
+                return
+            values = list(config.joint_protect_current_ma)
+            if len(values) != count:
+                raise ValueError(f"Expected {count} joint protection current values")
+            outside_range = [
+                f"J{joint}={value:g} mA"
+                for joint, value in enumerate(values)
+                if not PROTECTION_MIN_MA <= value <= PROTECTION_MAX_MA
+            ]
+            if outside_range:
+                message = tr("current_readback_outside_range").format(
+                    values=", ".join(outside_range),
+                    min_ma=PROTECTION_MIN_MA, max_ma=PROTECTION_MAX_MA,
+                )
+            for joint, value in enumerate(values):
+                if joint in self.all_sliders:
+                    self.all_sliders[joint].set_value_silently(value)
+        elif self.current_mode == MODE_POS_LIMITS:
+            message = tr("position_limits_read_only")
+            min_pos = list(config.joint_min_position_deg)
+            max_pos = list(config.joint_max_position_deg)
+            if len(min_pos) != count or len(max_pos) != count:
+                raise ValueError(f"Expected {count} joint position limits")
+            for i in self.all_sliders:
+                self.all_sliders[i].set_value_silently(max_pos[i], min_pos[i])
+        elif self.current_mode == MODE_SPEED_LIMITS:
+            if not getattr(config, "speed_limits_available", True):
+                self._set_parameter_state(False, tr("speed_limits_unavailable"))
+                return
+            min_spd = list(config.joint_min_speed_rpm)
+            max_spd = list(config.joint_max_speed_rpm)
+            if len(min_spd) != count or len(max_spd) != count:
+                raise ValueError(f"Expected {count} joint speed limits")
+            for i in self.all_sliders:
+                self.all_sliders[i].set_value_silently(max_spd[i], min_spd[i])
 
         self.consecutive_failures = 0
         self._set_parameter_state(True, message)

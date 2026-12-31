@@ -45,18 +45,21 @@ int main(int argc, char **argv) {
     if (scope != "hand" && scope != "joint" && scope != "finger" && scope != "thumb") {
       throw std::invalid_argument("--scope must be hand, joint, finger, or thumb");
     }
-    if (joint_index < 0 || joint_index > 20 || finger_index < 1 || finger_index > 4) {
-      throw std::invalid_argument("joint index must be 0..20 and finger index 1..4");
+    if (joint_index < 0 || finger_index < 1 || finger_index > 4) {
+      throw std::invalid_argument("joint index must be non-negative and finger index 1..4");
     }
     revo3::Manager manager;
     auto hand = manager.connect_auto(discovery);
     const auto layout = hand.joint_layout();
-    if (!layout || layout->joint_count != 21) {
-      throw std::runtime_error("This example requires a 21-joint hand");
+    if (!layout) {
+      throw std::runtime_error("Joint layout is unavailable");
+    }
+    if (joint_index >= layout->joint_count) {
+      throw std::runtime_error("joint index is outside the active layout");
     }
     const auto state = hand.state().snapshot();
-    std::vector<float> positions(std::begin(state.motors.positions_deg),
-                                       std::end(state.motors.positions_deg));
+    std::vector<float> positions(state.motors.positions_deg,
+                                 state.motors.positions_deg + layout->joint_count);
     std::printf("Current positions (deg):");
     for (float value : positions) std::printf(" %.2f", value);
     std::printf("\n");
@@ -73,10 +76,14 @@ int main(int argc, char **argv) {
     if (scope == "joint") {
       positions = {positions[joint_index]};
     } else if (scope == "finger") {
-      const int start = (4 - finger_index) * 4;
-      positions = std::vector<float>(positions.begin() + start, positions.begin() + start + 4);
+      const bool basic = layout->joint_count == 13;
+      const int stride = basic ? 2 : layout->joint_count == 16 ? 3 : 4;
+      const int start = (4 - finger_index) * stride;
+      const int width = basic && finger_index == 1 ? 3 : stride;
+      positions = std::vector<float>(positions.begin() + start, positions.begin() + start + width);
     } else if (scope == "thumb") {
-      positions = std::vector<float>(positions.begin() + 16, positions.end());
+      const int start = layout->joint_count == 13 ? 9 : layout->joint_count == 16 ? 12 : 16;
+      positions = std::vector<float>(positions.begin() + start, positions.end());
     }
     const auto count = positions.size();
     const std::vector<float> zeros(count, 0.0f);

@@ -16,9 +16,9 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QMenu,
     QPushButton,
     QScrollArea,
-    QSpinBox,
     QTabWidget,
     QTextEdit,
     QVBoxLayout,
@@ -26,26 +26,72 @@ from PySide6.QtWidgets import (
 )
 
 from .i18n import tr
+from .constants import MOTOR_PROTECTION_FAULT_MASK, REVO3_ULTRA_JOINT_COUNT, joint_id_label
+from .sdk_adapter import (
+    INDEPENDENT_VISION_ONLY,
+    device_has_touch_hardware,
+    teaching_mode_state,
+)
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from common_imports import sdk, run_async, logger
+from utils import enum_name
 
 if TYPE_CHECKING:
     from .shared_data import SharedDataManager
 
 
+class TeachingModeButton(QPushButton):
+    """Separate the last reported state from explicit write commands."""
+
+    requested = Signal(bool)
+
+    def __init__(self):
+        super().__init__()
+        menu = QMenu(self)
+        self.setMenu(menu)
+        self.enable_action = menu.addAction("")
+        self.disable_action = menu.addAction("")
+        self.enable_action.triggered.connect(lambda: self._request(True))
+        self.disable_action.triggered.connect(lambda: self._request(False))
+        self.show_state(None)
+
+    def _request(self, enabled):
+        self.show_state(None)
+        self.requested.emit(enabled)
+
+    def show_state(self, state):
+        self.state = state
+        self.update_texts()
+
+    def update_texts(self):
+        key = "teaching_unknown" if self.state is None else (
+            "collision_status_enabled" if self.state else "collision_status_disabled"
+        )
+        self.setText(f"{tr('btn_teaching_mode')} ({tr(key)})")
+        self.setToolTip(tr("teaching_confirm") if self.state is None else "")
+        self.enable_action.setText(tr("teaching_enable"))
+        self.disable_action.setText(tr("teaching_disable"))
+
+
 class SystemConfigPanel(QWidget):
-    slave_id_changed = Signal(int)
+    software_stop_requested = Signal(bool)
     request_reconnect = Signal(object)
+    verify_canfd_baudrate = Signal(object, int, str)
 
     def __init__(self):
         super().__init__()
         self.shared_data: Optional["SharedDataManager"] = None
+        self.can_change_canfd_baudrate = None
         self.protocol = None
+        self._compact_layout = False
         self._loading_settings = False
         self._touch_layout = None
         self._touch_firmware_versions = []
+        self._product_code = None
+        self._touch_serial_numbers = []
         self._setup_ui()
+        self._set_touch_info_visible(False)
         self.update_texts()
 
     @property
@@ -115,6 +161,11 @@ class SystemConfigPanel(QWidget):
         self.touch_layout_label.setWordWrap(True)
         self.touch_layout_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         info_layout.addRow(self.touch_layout_title, self.touch_layout_label)
+        self.touch_sn_title = QLabel()
+        self.touch_sn_label = QLabel("--")
+        self.touch_sn_label.setWordWrap(True)
+        self.touch_sn_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        info_layout.addRow(self.touch_sn_title, self.touch_sn_label)
         layout.addWidget(self.info_group)
 
         self._setup_overview_status(layout)
@@ -150,8 +201,8 @@ class SystemConfigPanel(QWidget):
         runtime_layout = QGridLayout(self.runtime_group)
         self.touch_screen_check = QCheckBox()
         self.touch_screen_check.stateChanged.connect(self._on_touch_screen_changed)
-        self.teaching_mode_check = QCheckBox()
-        self.teaching_mode_check.stateChanged.connect(self._on_teaching_mode_changed)
+        self.teaching_mode_button = TeachingModeButton()
+        self.teaching_mode_button.requested.connect(self._on_teaching_mode_changed)
         self.software_estop_check = QCheckBox("Software E-Stop")
         self.software_estop_check.stateChanged.connect(self._on_software_estop_changed)
         self.broadcast_id_check = QCheckBox("Use Broadcast ID")
@@ -161,7 +212,7 @@ class SystemConfigPanel(QWidget):
             self._on_auto_clear_faults_changed
         )
         runtime_layout.addWidget(self.touch_screen_check, 0, 0)
-        runtime_layout.addWidget(self.teaching_mode_check, 0, 1)
+        runtime_layout.addWidget(self.teaching_mode_button, 0, 1)
         runtime_layout.addWidget(self.software_estop_check, 1, 0)
         runtime_layout.addWidget(self.broadcast_id_check, 1, 1)
         runtime_layout.addWidget(self.auto_clear_faults_check, 2, 0)
@@ -213,20 +264,6 @@ class SystemConfigPanel(QWidget):
         self.current_can_data_label = QLabel("--")
         self.current_layout.addRow("CANFD Data Rate:", self.current_can_data_label)
         layout.addWidget(self.current_baud_group)
-
-        self.slave_id_group = QGroupBox()
-        slave_layout = QHBoxLayout(self.slave_id_group)
-        self.new_slave_id_label = QLabel()
-        slave_layout.addWidget(self.new_slave_id_label)
-        self.new_slave_id_spin = QSpinBox()
-        self.new_slave_id_spin.setRange(1, 255)
-        self.new_slave_id_spin.setValue(1)
-        slave_layout.addWidget(self.new_slave_id_spin)
-        self.set_slave_id_btn = QPushButton()
-        self.set_slave_id_btn.clicked.connect(self._set_slave_id)
-        slave_layout.addWidget(self.set_slave_id_btn)
-        slave_layout.addStretch()
-        layout.addWidget(self.slave_id_group)
 
         self.modbus_group = QGroupBox("Modbus/RS485 Baudrate")
         modbus_layout = QHBoxLayout(self.modbus_group)
@@ -311,8 +348,8 @@ class SystemConfigPanel(QWidget):
         self.lbl_motor_id = QLabel()
         self.lbl_motor_sn = QLabel()
         self.lbl_motor_fw = QLabel()
-        self.lbl_motor_temp = QLabel("Temp")
-        self.lbl_motor_faults = QLabel("Error")
+        self.lbl_motor_temp = QLabel()
+        self.lbl_motor_faults = QLabel()
         grid.addWidget(self.lbl_motor_id, 0, 0)
         grid.addWidget(self.lbl_motor_sn, 0, 1)
         grid.addWidget(self.lbl_motor_fw, 0, 2)
@@ -323,9 +360,9 @@ class SystemConfigPanel(QWidget):
         self.motor_fw_labels = []
         self.motor_temp_labels = []
         self.motor_faults_labels = []
-        for i in range(21):
+        for i in range(REVO3_ULTRA_JOINT_COUNT):
             row = i + 1
-            row_label = QLabel(f"Motor {i}")
+            row_label = QLabel(joint_id_label(i, compact=False))
             self.motor_row_labels.append(row_label)
             grid.addWidget(row_label, row, 0)
             sn_label = QLabel("--")
@@ -355,17 +392,41 @@ class SystemConfigPanel(QWidget):
 
     def set_device(self, device, slave_id, device_info, protocol=None, shared_data=None):
         self.shared_data = shared_data
+        self.teaching_mode_button.show_state(None)
         self.protocol = protocol
+        count = getattr(device, "joint_count", None) or len(self.motor_row_labels)
+        compact = count != len(self.motor_row_labels)
+        self._compact_layout = compact
+        for index, label in enumerate(self.motor_row_labels):
+            label.setText(joint_id_label(index, compact))
+        for labels in (self.motor_row_labels, self.motor_sn_labels, self.motor_fw_labels,
+                       self.motor_temp_labels, self.motor_faults_labels):
+            for index, label in enumerate(labels):
+                label.setVisible(index < count)
+        for button in (self.manual_calib_btn, self.reboot_btn, self.factory_reset_btn):
+            button.setEnabled(not compact)
+            button.setToolTip(tr("compact_maintenance_unverified") if compact else "")
+        self.touch_screen_check.setEnabled(not compact)
         self.protocol_label.setText(protocol or "--")
         self.current_protocol_label.setText(protocol or "--")
-        self.new_slave_id_spin.setValue(slave_id)
 
         if device_info:
             self.sn_label.setText(getattr(device_info, "serial_number", "--"))
             self.fw_label.setText(getattr(device_info, "firmware_version", "--"))
             self.hw_version_label.setText(getattr(device_info, "hardware_revision", "--") or "--")
-            self.hw_label.setText(self._enum_name(getattr(device_info, "model", "--")))
-            self.sku_label.setText(self._enum_name(getattr(device_info, "hand_side", "--")))
+            model = enum_name(getattr(device_info, "model", "--"))
+            feature = tr("connection_model_touch" if model in ("ProTouch", "BasicTouch") else "connection_model_basic")
+            self.hw_label.setText(f"{feature} · {count} DOF" if compact else model)
+            self.sku_label.setText(getattr(device_info, "product_code", None) or enum_name(getattr(device_info, "hand_side", "--")))
+        self._product_code = getattr(device_info, "product_code", None) if device_info else None
+        self._touch_serial_numbers = (
+            list(getattr(device_info, "touch_serial_numbers", []) or [])
+            if device_info
+            else []
+        )
+        self._touch_firmware_versions = []
+        self._set_touch_info_visible(device_has_touch_hardware(device, device_info))
+        self._update_vision_tip_serials()
         self.update_touch_layout(self._device_touch_layout(device))
         self.connected_slave_id_label.setText(f"0x{slave_id:02X} ({slave_id})")
 
@@ -388,9 +449,16 @@ class SystemConfigPanel(QWidget):
             )
 
     def clear_device(self):
+        self.teaching_mode_button.show_state(None)
         self.shared_data = None
+        self._compact_layout = False
+        for button in (self.manual_calib_btn, self.reboot_btn, self.factory_reset_btn):
+            button.setToolTip("")
         self._touch_layout = None
         self._touch_firmware_versions = []
+        self._product_code = None
+        self._touch_serial_numbers = []
+        self._set_touch_info_visible(False)
         for label in [
             self.sn_label,
             self.fw_label,
@@ -399,6 +467,7 @@ class SystemConfigPanel(QWidget):
             self.hw_version_label,
             self.sku_label,
             self.touch_layout_label,
+            self.touch_sn_label,
             self.protocol_label,
             self.port_label,
             self.connected_slave_id_label,
@@ -432,9 +501,9 @@ class SystemConfigPanel(QWidget):
         self.touch_fw_title.setText("Touch Firmware:")
         self.hw_title.setText(tr("model") + ":")
         self.touch_layout_title.setText("Touch Layout:")
-        self.slave_id_group.setTitle(tr("slave_id_settings"))
-        self.new_slave_id_label.setText(tr("new_slave_id") + ":")
-        self.set_slave_id_btn.setText(tr("btn_set"))
+        self.touch_sn_title.setText(tr("vision_fingertip_sn_label"))
+        self._update_vision_tip_serials()
+        self.update_touch_layout(self._touch_layout)
         self.system_group.setTitle(tr("system_control"))
         self.reboot_btn.setText(tr("btn_reboot"))
         self.factory_reset_btn.setText(tr("btn_factory_reset"))
@@ -442,7 +511,7 @@ class SystemConfigPanel(QWidget):
         self.auto_calib_check.setText(tr("auto_calibration"))
         self.manual_calib_btn.setText(tr("manual_calibration"))
         self.touch_screen_check.setText(tr("touch_screen"))
-        self.teaching_mode_check.setText(tr("btn_teaching_mode"))
+        self.teaching_mode_button.update_texts()
         self.auto_clear_faults_check.setText(tr("auto_clear_motor_faults"))
         self.runtime_group.setTitle(tr("runtime_flags"))
         self.refresh_runtime_btn.setText(tr("refresh_settings"))
@@ -460,13 +529,15 @@ class SystemConfigPanel(QWidget):
         self.lbl_power_title.setText(tr("power_w") + ":")
         self.lbl_temp_title.setText(tr("temperature_c") + ":")
         self.lbl_motor_id.setText(tr("motor_id"))
-        self.lbl_motor_sn.setText(tr("sn"))
+        self.lbl_motor_sn.setText(tr("motor_serial_number"))
         self.lbl_motor_fw.setText(tr("fw"))
-        for i, label in enumerate(self.motor_row_labels):
-            label.setText(f"Motor {i}")
+        self.lbl_motor_temp.setText(tr("temperature_c"))
+        self.lbl_motor_faults.setText(tr("motor_status_code"))
         self.tabs.setTabText(0, "📋 " + tr("system_overview"))
         self.tabs.setTabText(1, "⚙ " + tr("revo3_runtime"))
         self.tabs.setTabText(2, "📡 " + tr("communication"))
+        for button in (self.manual_calib_btn, self.reboot_btn, self.factory_reset_btn):
+            button.setToolTip(tr("compact_maintenance_unverified") if self._compact_layout else "")
 
     def _load_runtime_settings(self):
         if not self.device:
@@ -479,7 +550,7 @@ class SystemConfigPanel(QWidget):
                     bool(config.power_on_auto_calibration_enabled)
                 )
                 self.touch_screen_check.setChecked(bool(getattr(config, 'touch_screen_enabled', getattr(config, 'touch_screen', False))))
-                self.teaching_mode_check.setChecked(bool(getattr(config, 'teaching_mode_enabled', getattr(config, 'teaching_mode', False))))
+                self.teaching_mode_button.show_state(teaching_mode_state(config))
                 self.software_estop_check.setChecked(bool(getattr(config, 'software_stop_enabled', getattr(config, 'software_estop', False))))
                 self.broadcast_id_check.setChecked(bool(getattr(config, 'use_broadcast_id', False)))
                 self.auto_clear_faults_check.setChecked(
@@ -546,7 +617,7 @@ class SystemConfigPanel(QWidget):
                             3: 2,
                             5: 3
                         }
-                    idx = baud_map.get(baud_val if baud_val is not None else self._enum_name(baud))
+                    idx = baud_map.get(baud_val if baud_val is not None else enum_name(baud))
                     if idx is not None:
                         self.modbus_baud_combo.setCurrentIndex(idx)
 
@@ -573,7 +644,7 @@ class SystemConfigPanel(QWidget):
                             4: 2,
                             5: 3
                         }
-                    idx = baud_map.get(baud_val if baud_val is not None else self._enum_name(baud))
+                    idx = baud_map.get(baud_val if baud_val is not None else enum_name(baud))
                     if idx is not None:
                         self.canfd_baud_combo.setCurrentIndex(idx)
 
@@ -590,6 +661,7 @@ class SystemConfigPanel(QWidget):
         device = self.device
         if not device:
             return
+        count = getattr(device, "joint_count", None) or len(self.motor_fw_labels)
         self.fw_label.setText("--")
         self.touch_fw_label.setText("--")
         for label in self.motor_fw_labels:
@@ -614,7 +686,7 @@ class SystemConfigPanel(QWidget):
                 )
                 touch_versions = []
             self._touch_firmware_versions = touch_versions
-            for i, value in enumerate(motor_versions[:21]):
+            for i, value in enumerate(motor_versions[:count]):
                 self.motor_fw_labels[i].setText(str(value))
             SystemConfigPanel._update_touch_firmware_display(self)
         except Exception as e:
@@ -658,20 +730,21 @@ class SystemConfigPanel(QWidget):
             for label in labels:
                 label.setText("--")
             try:
-                values = list(await getattr(device, method_name)(self.slave_id))[:21]
+                values = list(await getattr(device, method_name)(self.slave_id))[:count]
                 loaded_values[method_name] = values
                 for i, value in enumerate(values):
                     labels[i].setText(str(value))
             except Exception as e:
                 self._log(f"{method_name} failed: {e}")
         if hasattr(self, "motor_online_summary"):
-            serial_numbers = loaded_values.get("get_all_motor_sns", [])
+            online_count = None
+            try:
+                online_mask = await device.get_motor_online_mask(self.slave_id)
+                online_count = (online_mask & ((1 << count) - 1)).bit_count()
+            except Exception as e:
+                self._log(f"get_motor_online_mask failed: {e}")
             temperatures = loaded_values.get("get_all_motor_module_temperatures", [])
             fault_codes = loaded_values.get("get_all_joint_fault_codes", [])
-            online_count = sum(
-                value is not None and bool(str(value).strip(" -"))
-                for value in serial_numbers
-            )
             numeric_temperatures = []
             for value in temperatures:
                 try:
@@ -681,13 +754,14 @@ class SystemConfigPanel(QWidget):
             fault_count = 0
             for value in fault_codes:
                 try:
-                    fault_count += int(value) != 0
+                    if int(value) & MOTOR_PROTECTION_FAULT_MASK:
+                        fault_count += 1
                 except (TypeError, ValueError):
-                    fault_count += bool(value)
+                    continue
             self.motor_online_summary.setText(
-                tr("motor_online_summary").format(count=online_count)
-                if "get_all_motor_sns" in loaded_values
-                else tr("motor_online_summary_unavailable")
+                tr("motor_online_summary").format(
+                    count=online_count if online_count is not None else "--", total=count,
+                )
             )
             max_temp = max(numeric_temperatures, default=None)
             self.motor_temp_summary.setText(
@@ -701,11 +775,6 @@ class SystemConfigPanel(QWidget):
                 else tr("motor_fault_summary_unavailable")
             )
         self._log("Status refreshed")
-
-    def _set_slave_id(self):
-        new_id = self.new_slave_id_spin.value()
-        self.slave_id_changed.emit(new_id)
-        self._log(f"Slave ID updated in GUI context: {new_id}")
 
     def _reboot(self):
         if not self.device:
@@ -797,10 +866,20 @@ class SystemConfigPanel(QWidget):
         )
 
     def _on_teaching_mode_changed(self, state):
-        self._set_flag("set_teaching_mode", state == Qt.Checked.value, "Teaching mode")
+        self._set_flag("set_teaching_mode", state, "Teaching mode request")
 
     def _on_software_estop_changed(self, state):
-        self._set_flag("set_software_e_stop", state == Qt.Checked.value, "Software E-Stop")
+        if not self._loading_settings and self.device:
+            self.software_stop_requested.emit(state == Qt.Checked.value)
+
+    def show_software_stop(self, state, pending):
+        button = self.software_estop_check
+        blocked = button.blockSignals(True)
+        button.setChecked(state is True)
+        button.setEnabled(not pending)
+        suffix = " …" if pending else (" ?" if state is None else "")
+        button.setText(tr("software_e_stop") + suffix)
+        button.blockSignals(blocked)
 
     def _on_broadcast_id_changed(self, state):
         self._set_flag("set_use_broadcast_id", state == Qt.Checked.value, "Use broadcast ID")
@@ -819,10 +898,11 @@ class SystemConfigPanel(QWidget):
         if not callable(func):
             return
         try:
-            run_async(lambda: func(self.slave_id, enabled))
+            run_async(lambda: func(self.slave_id, enabled), raise_exception=True)
             self._log(f"{label}: {enabled}")
         except Exception as e:
             self._log(f"Failed to set {label}: {e}")
+            self._load_runtime_settings()
 
     def _set_modbus_baudrate(self):
         if not self.device or not hasattr(self.device, "set_rs485_baudrate"):
@@ -841,14 +921,14 @@ class SystemConfigPanel(QWidget):
 
         current_baud = self._read_current_modbus_baudrate()
         if current_baud == baud_enum:
-            self._log(f"RS485 baudrate already {self._enum_name(baud_enum)}; no change needed")
-            self.current_modbus_label.setText(self._enum_name(baud_enum))
+            self._log(f"RS485 baudrate already {enum_name(baud_enum)}; no change needed")
+            self.current_modbus_label.setText(enum_name(baud_enum))
             return
 
         reply = QMessageBox.question(
             self,
             "Confirm Baudrate Change",
-            f"Are you sure you want to change the RS485 baudrate to {self._enum_name(baud_enum)}?\n\n"
+            f"Are you sure you want to change the RS485 baudrate to {enum_name(baud_enum)}?\n\n"
             "Warning: This will interrupt the current connection. The system will automatically reconnect using the new baudrate.",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No
@@ -856,14 +936,14 @@ class SystemConfigPanel(QWidget):
         if reply == QMessageBox.No:
             return
 
-        current_baud_str = self._enum_name(current_baud) if current_baud is not None else "unknown"
-        logger.info(f"User confirmed to change RS485 baudrate: {current_baud_str} -> {self._enum_name(baud_enum)}")
+        current_baud_str = enum_name(current_baud) if current_baud is not None else "unknown"
+        logger.info(f"User confirmed to change RS485 baudrate: {current_baud_str} -> {enum_name(baud_enum)}")
         if self.shared_data:
             self.shared_data.stop()
 
         try:
             run_async(lambda: self.device.set_rs485_baudrate(self.slave_id, baud_enum), raise_exception=True)
-            self._log(f"RS485 baudrate set to {self._enum_name(baud_enum)}")
+            self._log(f"RS485 baudrate set to {enum_name(baud_enum)}")
         except Exception as e:
             # Under Modbus RTU, switching the baudrate immediately cuts off the connection,
             # which naturally produces a timeout, CRC, or write failure. We treat this as expected.
@@ -920,10 +1000,17 @@ class SystemConfigPanel(QWidget):
         if baud_enum is None:
             return
 
+        target_bps = (1, 2, 4, 5)[idx] * 1_000_000
+        target_label = self._format_baudrate(target_bps)
+        current_baud = self._read_current_canfd_baudrate()
+        if current_baud == target_bps or current_baud == baud_enum:
+            self._log(f"CANFD data rate already {target_label}")
+            return
+
         reply = QMessageBox.question(
             self,
             "Confirm CANFD Baudrate Change",
-            f"Are you sure you want to change the CANFD data baudrate to {self._enum_name(baud_enum)}?\n\n"
+            f"Change the CANFD data rate to {target_label}?\n\n"
             "Warning: This will interrupt the current connection. The system will automatically reconnect using the new baudrate.",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No
@@ -931,41 +1018,46 @@ class SystemConfigPanel(QWidget):
         if reply == QMessageBox.No:
             return
 
-        current_baud = self._read_current_canfd_baudrate()
-        current_baud_str = self._enum_name(current_baud) if current_baud is not None else "unknown"
-        logger.info(f"User confirmed to change CANFD baudrate: {current_baud_str} -> {self._enum_name(baud_enum)}")
+        serial_number = getattr(self.device_info, "serial_number", "") or ""
+        if self.can_change_canfd_baudrate and not self.can_change_canfd_baudrate():
+            return
+        has_shared_freqs = False
+        motor_freq = None
+        touch_freq = None
         if self.shared_data:
+            has_shared_freqs = (
+                hasattr(self.shared_data, "motor_frequency")
+                and hasattr(self.shared_data, "touch_frequency")
+            )
+            if has_shared_freqs:
+                motor_freq = self.shared_data.motor_frequency
+                touch_freq = self.shared_data.touch_frequency
             self.shared_data.stop()
 
         try:
             run_async(lambda: self.device.set_canfd_baudrate(self.slave_id, baud_enum), raise_exception=True)
-            self._log(f"CANFD baudrate set to {self._enum_name(baud_enum)}")
+            self._log(f"CANFD write acknowledged. Verifying {target_label} after reconnect.")
         except Exception as e:
-            err_msg = str(e).lower()
-            if any(x in err_msg for x in ["timeout", "closed", "connection", "broken pipe", "invalid crc", "io error"]):
-                self._log(f"CANFD baudrate command sent, timed out or closed (expected): {e}")
-            else:
-                self._log(f"Failed to set CANFD baudrate: {e}")
+            cause = getattr(e, "low_level_cause", None) or ""
+            detail = f"{e}: {cause}" if cause else str(e)
+            effect = getattr(e, "operation_effect", None)
+            # The adapter version gate also surfaces through the SDK's write error.
+            if effect != sdk.OperationEffect.Indeterminate or "supports only 5 Mbps" in cause:
+                self._log(f"Failed to set CANFD baudrate: {detail}")
                 QMessageBox.critical(
                     self,
                     "Baudrate Change Failed",
-                    f"Failed to change CANFD data baudrate:\n{e}"
+                    f"Failed to change CANFD data baudrate:\n{detail}"
                 )
                 if self.shared_data:
-                    self.shared_data.start()
+                    if has_shared_freqs:
+                        self.shared_data.start(motor_freq=motor_freq, touch_freq=touch_freq)
+                    else:
+                        self.shared_data.start()
                 return
+            self._log(f"CANFD write result unknown. Verifying {target_label} after reconnect: {detail}")
 
-        # Wait a short period for the hardware port rate switch to stabilize
-        import time
-        time.sleep(0.5)
-
-        QMessageBox.information(
-            self,
-            "Baudrate Change Sent",
-            "Baudrate change command has been sent. The system will now automatically scan and reconnect to verify the connection at the new data baudrate."
-        )
-        self._load_comm_settings()
-        self.request_reconnect.emit(None)
+        self.verify_canfd_baudrate.emit(baud_enum, target_bps, serial_number)
 
     def _call_bool(self, method_name: str, default: bool):
         if not hasattr(self.device, method_name):
@@ -977,15 +1069,9 @@ class SystemConfigPanel(QWidget):
             logger.error(f"Failed to query {method_name}: {e}")
             return default
 
-    def _enum_name(self, value):
-        if hasattr(value, "name"):
-            return value.name
-        text = str(value)
-        return text.split(".")[-1]
-
     def _format_baudrate(self, value):
         """Format SDK baudrate enums and integer bps values for display."""
-        name = self._enum_name(value)
+        name = enum_name(value)
         if name.startswith("Baud") and name.endswith("Mbps"):
             return f"{name[4:-4]} Mbps"
 
@@ -1000,6 +1086,31 @@ class SystemConfigPanel(QWidget):
             return f"{bps // 1_000} kbps"
         return f"{bps} bps"
 
+    def _set_touch_info_visible(self, visible):
+        info_layout = self.info_group.layout()
+        info_layout.setRowVisible(self.touch_fw_label, visible)
+        info_layout.setRowVisible(self.touch_layout_label, visible)
+        vision_only = visible and self._product_code in INDEPENDENT_VISION_ONLY
+        info_layout.setRowVisible(self.touch_sn_label, vision_only)
+
+    def _update_vision_tip_serials(self):
+        if self._product_code in INDEPENDENT_VISION_ONLY:
+            self.touch_sn_label.setText(
+                self._format_vision_tip_serials(self._touch_serial_numbers)
+            )
+        else:
+            self.touch_sn_label.setText("--")
+
+    @staticmethod
+    def _format_vision_tip_serials(serials):
+        fingers = ("Thumb", "Index", "Middle", "Ring", "Pinky")
+        values = list(serials or [])
+        if len(values) == 11:
+            tips = values[1::2]
+            return ", ".join(f"{finger}: {sn or '—'}" for finger, sn in zip(fingers, tips))
+        non_empty = [sn for sn in values if sn]
+        return ", ".join(non_empty) if non_empty else "--"
+
     @staticmethod
     def _device_touch_layout(device):
         return getattr(
@@ -1010,7 +1121,9 @@ class SystemConfigPanel(QWidget):
 
     def update_touch_layout(self, layout):
         self._touch_layout = layout
-        self.touch_layout_label.setText(self._format_touch_layout(layout))
+        self.touch_layout_label.setText(
+            self._format_touch_layout(layout, self._product_code)
+        )
         self._update_touch_firmware_display()
 
     def _update_touch_firmware_display(self):
@@ -1039,9 +1152,11 @@ class SystemConfigPanel(QWidget):
         )
 
     @staticmethod
-    def _format_touch_layout(layout):
+    def _format_touch_layout(layout, product_code=None):
         modules = list(getattr(layout, "modules", []) or [])
         if not modules:
+            if product_code in INDEPENDENT_VISION_ONLY:
+                return tr("vision_only_touch_layout")
             return "--"
         layout_counts = {}
         for module in modules:

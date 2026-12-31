@@ -97,6 +97,8 @@ async def main():
 
         print(f"Found {len(devices)} responding endpoint(s):")
         for index, device in enumerate(devices, start=1):
+            layout = getattr(device, "joint_layout", None)
+            dof = layout.joint_count if layout is not None else "unknown"
             side_val = (
                 getattr(device.hand_side, "name", str(device.hand_side))
                 if device.hand_side
@@ -106,7 +108,7 @@ async def main():
                 f"[{index}] {get_protocol_display_name(device.protocol_type)} "
                 f"{device.port_name} slave={device.slave_id} "
                 f"{format_endpoint_baudrates(device)} "
-                f'hw="{get_model_name(device.model)}" side={side_val} '
+                f'hw="{get_model_name(device.model)}" dof={dof} side={side_val} '
                 f"serial={device.serial_number or 'unknown'} "
                 f"fw={device.firmware_version or 'unknown'}"
             )

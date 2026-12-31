@@ -5,7 +5,7 @@ Supports Revo3 protocols and device types
 
 Usage:
     python main.py                                # Auto-detect
-    python main.py --revo3-modbus                 # Only detect Revo3 Modbus
+    python main.py --modbus                       # Only scan Modbus/RS-485
 """
 
 import argparse
@@ -36,8 +36,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="BC Revo3 SDK GUI")
     parser.add_argument("--check", action="store_true", help="Check GUI dependencies without opening devices")
     parser.add_argument("--diagnostics", type=Path, help="Export an offline environment ZIP and exit")
-    parser.add_argument("--revo3-modbus", action="store_true",
-                        help="Only detect Revo3 Modbus devices (hides other protocols)")
+    parser.add_argument("--modbus", "--revo3-modbus", action="store_true",
+                        help="Only scan Modbus/RS-485 devices (hides other protocols)")
     parser.add_argument("--mock", nargs="?", const="UT1", default=None,
                         help="Simulate a hand by product code, e.g. UT1, UT1-451, UT2, UT2-323, UF1, UF2, UF3, UV1 to UV4")
     parser.add_argument("--canfd", nargs="?", const="", default=None,
@@ -52,9 +52,14 @@ def main(argv=None):
             return 1
     report = environment_report(check_imports=True)
     missing = [name for name, entry in report["packages"].items() if not entry["import_ok"]]
+    sdk_report = report["packages"]["bc-revo3-sdk"]
+    compatibility_error = sdk_report.get("compatibility_error")
     if args.check:
         print(json.dumps(report, indent=2))
-        return 1 if missing else 0
+        return 1 if missing or compatibility_error else 0
+    if compatibility_error:
+        print(compatibility_error, file=sys.stderr)
+        return 1
     if missing:
         print(json.dumps(report, indent=2), file=sys.stderr)
         print("From the repository or extracted example bundle root, install GUI dependencies with:\n"
@@ -88,7 +93,7 @@ def run_gui(args, report, log_directory):
     app = QApplication(sys.argv)
     app.setApplicationName("BC Revo3 SDK")
     app.setOrganizationName("BrainCo")
-    app.setApplicationVersion(report["packages"]["bc-revo3-sdk"]["version"] or "unknown")
+    app.setApplicationVersion(report["packages"]["bc-revo3-sdk"]["native_version"])
     logging.getLogger().info("GUI started; log directory: %s", log_directory)
     
     # Handle Ctrl+C gracefully
@@ -101,7 +106,7 @@ def run_gui(args, report, log_directory):
     
     # Create and show main window
     window = MainWindow(
-        revo3_modbus=args.revo3_modbus,
+        revo3_modbus=args.modbus,
         mock_type=args.mock,
         canfd=args.canfd,
     )

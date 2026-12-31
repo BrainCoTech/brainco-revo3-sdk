@@ -1,7 +1,11 @@
-"""Preview or run the Revo3 classic demo using the 2.x object API."""
-
-from demo_motion import main
-
+"""Compatibility entry point. Use servo_sine_demo.py for new integrations."""
 
 if __name__ == "__main__":
-    raise SystemExit(main("classic"))
+    import runpy
+    from pathlib import Path
+
+    runpy.run_path(str(Path(__file__).with_name("servo_sine_demo.py")), run_name="__main__")
+elif __package__:
+    from .servo_sine_demo import *
+else:
+    from servo_sine_demo import *

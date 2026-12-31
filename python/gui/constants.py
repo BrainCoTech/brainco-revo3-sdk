@@ -1,5 +1,7 @@
 """Shared constants for GUI panels"""
 
+from .i18n import tr
+
 # =============================================================================
 # Six-slot display constants used by shared chart helpers.
 # =============================================================================
@@ -28,6 +30,37 @@ MOTOR_COUNT = 6
 # =============================================================================
 
 REVO3_ULTRA_JOINT_COUNT = 21
+
+# Match the SDK health count. Overtemperature and stall remain visible as warnings.
+MOTOR_PROTECTION_FAULT_MASK = sum(1 << bit for bit in (0, 1, 2, 4, 5))
+
+
+def compact_joint_groups(layout):
+    """Return compact joint groups in top-to-bottom GUI order."""
+    if layout.layout_id == "Revo3Pro16" and layout.joint_count == 16:
+        # Keep the thumb in logical order pending verification of its physical mapping.
+        # Display the other fingers from the fingertip toward the palm.
+        return (
+            ("thumb", range(12, 16)),
+            ("index", (11, 10, 9)),
+            ("middle", (8, 7, 6)),
+            ("ring", (5, 4, 3)),
+            ("pinky", (2, 1, 0)),
+        )
+    return ((None, range(layout.joint_count)),)
+
+
+def joint_id_label(joint, compact):
+    return f"J{joint}" if compact else f"M{joint:02d}"
+
+
+def compact_joint_label(joint, joint_count):
+    joint_id = joint_id_label(joint, compact=True)
+    if joint_count == 16 and joint < 12:
+        key = ("joint_abduction", "joint_mcp_flexion", "joint_ip_flexion")[joint % 3]
+        return f"{joint_id} {tr(key)}"
+    return joint_id
+
 
 REVO3_MOTOR_NAMES_EN = [
     'M0', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10',

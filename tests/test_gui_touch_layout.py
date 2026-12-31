@@ -127,7 +127,7 @@ class TouchLayoutTests(unittest.TestCase):
 
         # Exercise detected module metadata without assigning a new product code.
         hand = MockHand("UF3")
-        hand.has_high_density_matrix_touch = True
+        hand.has_array_5000_touch = True
         hand.matrix_counts = [118, 0, 22] + [0, 27] * 4
         panel = Revo3TouchSubPanel()
         self.addCleanup(panel.deleteLater)
@@ -150,7 +150,7 @@ class TouchLayoutTests(unittest.TestCase):
             self.assertEqual(len(set(chart.coord_map)), hand.matrix_counts[mid])
         frame.force_torque_modules.pop()
         panel.update_data(frame)
-        self.assertIn("Offline", panel.sensor_labels[1].text())
+        self.assertEqual(panel.sensor_labels[1].text(), "No data")
         self.assertEqual(cards[0].fn_lbl.text(), "Fn: —")
         self.assertFalse(any(cards[0].heatmap.current_values))
         self.assertIn("Ready", cards[1].status_lbl.text())
@@ -166,7 +166,7 @@ class TouchLayoutTests(unittest.TestCase):
         # A separately detected palm must retain its own array family.
         layout = hand.touch_layout
         palm = next(m for m in layout.modules if m.module_id == 0)
-        palm.layout_id = "pressure_array_palm_36"
+        palm.layout_id = "array_4000_palm_36"
         palm.point_count = 36
         panel._active_touch_layout = layout
         panel.has_pressure_array_touch = True

@@ -2,25 +2,25 @@
 
 [English](MOTION_DEMOS.md) | [简体中文](MOTION_DEMOS.zh-CN.md)
 
-Four Python examples use the SDK 2.x `Manager -> Hand` API for a 21-joint Revo3 hand. They default to offline preview without importing the SDK or connecting to a device. Pass `--run` to execute on hardware.
+Four Python examples use the SDK `Manager -> Hand` API. Opposition, finger function, and gesture dance select a sequence for the detected 13-, 16-, or 21-joint layout. They default to offline preview without importing the SDK or connecting to a device. Pass `--run` to execute on hardware.
 
 The built-in poses are unloaded candidate values. Calibrate left and right hands separately; position limits alone do not prove that fingers cannot interfere.
 
 | Entry point | Demonstration |
 | --- | --- |
 | `opposition_demo.py` | Thumb opposition and sequential approach toward the index, middle, ring, and little fingers |
-| `finger_function_demo.py` | Individual finger flexion, claw and grasp shapes, finger spread, and lateral motion |
+| `finger_gesture_demo.py` | Individual finger flexion, claw and grasp shapes, finger spread, and lateral motion |
 | `gesture_dance_demo.py` | Open palm, spread fingers, fist, V sign, and a sequential finger wave |
-| `servo_classic_demo.py` | Classic sinusoidal servo motion with joint, amplitude, frequency, and filter controls |
+| `servo_sine_demo.py` | Classic sinusoidal servo motion with joint, amplitude, frequency, and filter controls |
 
 Run commands from the repository root. Before hardware execution, activate a Python environment containing a compatible SDK.
 
 ```bash
 # Offline preview; the SDK is not required
 python python/revo3/opposition_demo.py
-python python/revo3/finger_function_demo.py
+python python/revo3/finger_gesture_demo.py
 python python/revo3/gesture_dance_demo.py
-python python/revo3/servo_classic_demo.py
+python python/revo3/servo_sine_demo.py
 
 # Export a candidate right-hand opposition profile; refuse to overwrite an existing file
 python python/revo3/opposition_demo.py --side right --export-profile /tmp/opposition-right.json
@@ -32,10 +32,26 @@ python python/revo3/opposition_demo.py --profile /tmp/opposition-right.json --si
 python python/revo3/gesture_dance_demo.py --tempo 0.5 --repeat 2 --side right --port /dev/ttyUSB0 --slave-id 127 --run
 
 # Run four classic servo cycles on the index flexion joints at 0-30 degrees and 0.25 Hz
-python python/revo3/servo_classic_demo.py --joints 13 14 15 --maximum 30 --frequency 0.25 --cycles 4 --side right --port /dev/ttyUSB0 --slave-id 127 --run
+python python/revo3/servo_sine_demo.py --joints 13 14 15 --maximum 30 --frequency 0.25 --cycles 4 --side right --port /dev/ttyUSB0 --slave-id 127 --run
 ```
 
-Connection uses `Manager.connect_auto()` discovery. Use `--port` and `--slave-id` to constrain the target. After connecting, the examples verify the 21-joint layout and `--side`. A left hand requires `--side left`; negating right-hand poses does not constitute left-hand adaptation. The built-in left and right templates use the same candidate logical angles. `side` prevents accidental misuse but does not indicate separate calibration. Pro, Basic, and other non-21-joint layouts are rejected.
+Connection uses `Manager.connect_auto()` discovery. Use `--port` and `--slave-id` to constrain the target. After connecting, the examples read the joint layout and verify `--side`. A left hand requires `--side left`; negating right-hand poses does not constitute left-hand adaptation. The built-in left and right templates use the same candidate logical angles. `side` prevents accidental misuse but does not indicate separate calibration.
+
+On 13- and 16-joint hands, the examples use the initial feedback and device position limits to build low-amplitude segments and print tracking error for each segment. The dance runs a half fist, a split pose, and a finger sequence. Opposition approaches each finger with the thumb. Verify fingertip contact using separate calibration for each model. Supply `--speed-limit-rpm` when the device does not report speed limits.
+
+Offline preview, custom JSON profiles, `--skip-joints`, and the classic sine Servo use the 21-joint profile. The streaming dance and staggered opposition described below also use this profile.
+
+## Preview a single gesture
+
+In the Python or C++ `finger_gesture_demo`, select 13, 16, or 21 with `--dof` and choose `fist`, `point`, `victory`, or `open` with `--gesture`. This example prints the absolute angles in degrees from J0 through J15 for the 16-joint V sign.
+
+```bash
+python python/revo3/finger_gesture_demo.py --dof 16 --gesture victory
+```
+
+The offline preview uses the bundled angle table. After connecting, the demo checks the SDK targets against the preview with `gesture_positions_deg`, then calls `perform_gesture`. A separate `move_to` returns to the initial pose. The half fist and V sign in the dance use separate choreography.
+
+With connection options and `--run`, the demo checks the layout and position limits, moves to the target, then returns to the initial pose. On 13- and 16-joint hands, pointing and the V sign require 92° at the thumb IP joint. On 21-joint hands, the V sign requires −11° at J11 and the open palm requires −7° at J13. The demo rejects any out-of-range target before motion. This mode does not support skipped joints or profile import/export. Omit both options to keep the default sequence.
 
 ## Pose Profiles And Opposition Calibration
 

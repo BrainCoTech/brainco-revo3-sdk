@@ -1,5 +1,2 @@
-#include "../common/motion_demo.hpp"
-
-int main(int argc, char **argv) {
-  return revo3_motion_demo::main("classic", argc, argv);
-}
+// Compatibility entry point. Use servo_sine_demo.cpp for new integrations.
+#include "servo_sine_demo.cpp"

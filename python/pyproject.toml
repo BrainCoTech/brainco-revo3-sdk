@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "revo3-examples"
-version = "2.3.5"
+version = "2.4.0"
 description = "BrainCo Revo3 SDK Python Examples"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "bc-revo3-sdk>=2.3.5,<2.4",
+    "bc-revo3-sdk>=2.4.0,<3",
     "colorlog>=6.9.0",
     "pyserial>=3.5",
 ]
@@ -21,15 +21,10 @@ gui = [
     "pyqtgraph>=0.13.0",
     "qasync>=0.24.0",
 ]
-w5 = [
-    "bcvts-gel==1.0.20",
-]
-w6 = [
-    "bcvts-gel2==2.3.2",
-]
-w6-viz = [
-    "bcvts-gel2[viz]==2.3.2",
-]
+
+w5 = ["bcvts-gel==1.0.20"]
+w6 = ["bcvts-gel2==2.3.2"]
+w6-viz = ["bcvts-gel2[viz]==2.3.2"]
 
 [project.scripts]
 revo3-gui = "revo3_examples.gui.main:main"

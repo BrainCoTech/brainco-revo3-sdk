@@ -1,8 +1,8 @@
-# Revo3 C 和 C++ 示例
+# Revo3 C++ 示例
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-公开 C ABI 头文件兼容 C11。C++ 示例要求兼容 C++17 或更新版本的编译器，并使用 `dist/include/revo3/revo3.hpp` 中的 RAII 封装。示例仅适用于 Revo3，覆盖 Modbus 和 CANFD 发现、设备操作、运动、状态及触觉数据。
+C++ 示例要求兼容 C++17 或更新版本的编译器，并使用 `dist/include/revo3/revo3.hpp` 中的 RAII 封装。示例仅适用于 Revo3，覆盖 Modbus 和 CANFD 发现、设备操作、运动、状态及触觉数据。
 
 `platform/linux/revo3_ec` 下的独立 Linux EtherCAT 示例直接使用 IgH `libethercat`，不依赖 Revo3 SDK 主共享库。完整的 EtherCAT 部署和故障排查说明见[英文专项文档](platform/linux/revo3_ec/README.md)。
 
@@ -11,7 +11,7 @@
 从仓库根目录运行：
 
 ```bash
-bash download-lib.sh
+# 先将配套 C/C++ SDK 包解压到仓库根目录。
 make -C c
 ```
 
@@ -69,36 +69,53 @@ make -C c/platform/linux/revo3_ec
 
 ```bash
 ./c/build/demo/quickstart
+./c/build/demo/list_ports
 ./c/build/demo/discover_devices --scan-all
 ./c/build/demo/subscriptions --count 3
+./c/build/demo/subscriptions --stream --count 3
+./c/build/demo/background_streams --help
+./c/build/demo/device_diagnostics --port /dev/ttyUSB0 inspect
+./c/build/demo/read_benchmark --protocol rs485 --port /dev/ttyUSB0 --samples 500
 ./c/build/demo/multi_hand
 ./c/build/demo/device_operations
-./c/build/demo/firmware_update --firmware <FILE> --target main --run
-./c/build/demo/touch_sensor
-./c/build/demo/touch_hybrid
-./c/build/demo/streaming_control --move
-./c/build/demo/mit_plan --run
-./c/build/demo/teaching_mode --move
+./c/build/demo/firmware_update --help
+./c/build/demo/touch_read
+./c/build/demo/touch_config
+./c/build/demo/streaming_control --help
+./c/build/demo/mit_control --help
+./c/build/demo/teach_replay --help
 ```
 
-`touch_sensor` 只读。对于 Ultra VisionTouch，它仅报告 UV1～UV4 主链路上检测到的指腹和手掌模组；独立视触觉指尖不属于本 SDK snapshot。如果序列号和寄存器 135 无法识别手掌为 36 点的 UV1 或 UV2，请仅在确认硬件布局后应用会话级 override：
+使用 `quickstart --move-joint --joint-index INDEX --angle DEG` 指定逻辑轴和目标角度。
+`multi_hand --port NAME` 将发现范围限定在设备共用的端口。设备没有 Touch 能力时，
+订阅示例仍会读取 Health。
+
+单关节或整手示教用 `teach_replay record FILE --run`，可选 `--joint 1`。先用 `validate FILE` 离线校验，再用 `replay FILE --run` 回放。
+
+`touch_read` 只读。UF2 和 UF3 可在同一帧中读取指尖力、力矩和阵列数据。UV1～UV4 仅返回已识别的指腹和手掌阵列数据。UV 系列的独立指尖视触觉数据由专用 SDK 读取。
+
+自动识别不可用时，按实际产品代号和已核实的触觉点数配置。例如 UV1：
 
 ```bash
-./c/build/demo/touch_sensor --port /dev/ttyUSB0 \
-  --model ultra-vision-touch --layout UV1
+./c/build/demo/touch_read --port /dev/ttyUSB0 \
+  --layout UV1 --point-counts 57,52,52,52,52,36
 ```
 
-UV3、UV4 使用对应的 `--layout UV3` 或 `--layout UV4`，按物理模组 ID 0～10 的顺序传入 11 个点数。先填手掌，再从拇指到小指交替填写指尖和指腹。已确认使用 248 点布局时，传入 `--point-counts 118,0,22,0,27,0,27,0,27,0,27`，其中 0 表示主链路不使用对应的指尖位置。此设置不写入设备寄存器。
+`--layout` 支持 UF1～UF3、UT1～UT2 和 UV1～UV4。UF2、UF3 和 UV1～UV4 按拇指到小指的指腹、手掌顺序提供 6 个点数；UT1、UT2 按拇指到小指的指尖、指腹交替排列，最后为手掌，共 11 个点数。每个阵列点数必须为正，且不能超过对应产品和部位的容量（UT1、UF2/UF3、UV1/UV2 的手掌上限为 71；UT2、UV3/UV4 的指腹上限为 120，手掌上限为 200）。UF1 无需提供点数；UF3 指尖固定为 48 点，由 SDK 配置。配置仅对当前连接生效，不写入设备，不包含 UV 系列独立视触觉指尖。
 
 `firmware_update` 是独立的破坏性维护流程。它支持 `main`、`image` 和 `motor` 目标，默认超时为 600 秒，且没有 `--run` 时拒绝连接。结果为 `Indeterminate` 时不要立即重试；先检查 operation effect 和 recovery requirement，再验证设备状态。
 
-`mit_plan` 与 Python `mit_plan.py` 使用相同默认计划：100 Hz 五次轨迹，从初始反馈位置移动到各目标关节配置范围的 50% 后返回，每段 800 ms，`Kp=3.0`、`Kd=0.3`，前馈电流为零。初始位置容差默认 0.1 度，可显式设置为非负值；容差内的越界反馈会先钳制到最近的配置限位。位置或速度限位无效时，示例会在打开 ServoSession 前停止。
+`mit_control` 与 Python `mit_control.py` 使用相同默认计划：100 Hz 五次轨迹，从初始反馈位置移动到各目标关节配置范围的 50% 后返回，每段 800 ms，`Kp=3.0`、`Kd=0.3`，前馈电流为零。初始位置容差默认 0.1 度，可显式设置为非负值；容差内的越界反馈会先钳制到最近的配置限位。位置或速度限位无效时，示例会在打开 ServoSession 前停止。
 
-`touch_hybrid` 要求已确认的 UF3 布局（手掌 36 点）。默认只改变当前 SDK 会话的解析布局。仅在确实需要改变触觉校准状态时传入 `--test-tare`。
+`touch_config` 默认只读，显示启用掩码和设备支持的模式。UT1、UF2、UF3、UV1 和 UV2 可使用 `--test-modes` 验证读取模式并尝试恢复原模式。仅在传感器无负载时使用 `--test-tare` 清零。
 
-`discover_devices` 默认找到第一个匹配项后停止。使用 `--scan-all` 扫描所有候选项，或用 `--port`、`--protocol`、`--slave-id`、`--modbus-baudrate`、`--canfd-data-baudrate` 限制扫描范围。CANFD 自动检测默认依次尝试 `5M`、`4M`、`2M`、`1M`；BrainCo USB2CANFD 仅支持 `5M`。
+`list_ports` 列出候选串口，不探测设备。将示例中的 VID/PID 换成适配器的实际值。名单仅对当前进程生效。
 
-`subscriptions` 执行有限次数的 State、可选 Touch 和 Health pull subscription，显式关闭各 subscription，并打印运行时计数器。请求周期是 SDK pull 的最小间隔，不代表设备采样率。
+`discover_devices` 默认找到第一个匹配项后停止。使用 `--scan-all` 扫描所有候选项，或用 `--port`、`--protocol`、`--slave-id`、`--modbus-baudrate`、`--canfd-data-baudrate` 限制扫描范围。ZQWL 默认依次尝试 `5M`、`4M`、`2M`、`1M`。BrainCo USB2CANFD 默认尝试 `5M`，其他档位需要显式指定且适配器固件须支持所选档位。SocketCAN 在 Linux 配置接口后再扫描。
+
+`background_streams` 默认读取关节和健康信息，`--touch` 增加主链路触觉。先确认工作空间、控制模式和停止措施。使用 `--run` 会发送一次当前姿态并等待通信结果，可能改变手部支撑。
+
+`subscriptions --stream` 使用后台采集并打印实际速率和错过的周期数。省略 `--stream` 时，`subscriptions` 执行有限次数的 State、可选 Touch 和 Health pull subscription，显式关闭各 subscription，并打印运行时计数器。请求周期是 SDK pull 的最小间隔，不代表设备采样率。
 
 需要在发现完成前接收 callback 或取消的底层 C 集成，应直接使用异步 C ABI。传给 callback 的 `CRevo3DetectedDevice` 指针仅在 callback 执行期间有效，返回前复制需要的字段。非零 `slave_id`、`modbus_baudrate` 或 `canfd_data_baudrate` 只探测指定值；零值使用默认列表。GUI 或事件循环应用应保留扫描 handle，并在用户选择设备或取消后依次调用 `revo3_auto_detect_stop()`、`revo3_auto_detect_join()` 和 `revo3_auto_detect_free_handle()`。
 
@@ -107,10 +124,10 @@ UV3、UV4 使用对应的 `--layout UV3` 或 `--layout UV4`，按物理模组 ID
 如果 `connect_auto` 或设备扫描返回 `Failed to open ... at 5000000 bps: Invalid argument` 或 `No Revo3 device detected`，请检查是否有后台进程仍占用物理串口：
 
 ```bash
-# Find the process holding the serial port
+# 查找占用串口的进程
 lsof /dev/tty.usbserial*
 
-# Ask the process to terminate cleanly
+# 请求进程正常退出
 kill <PID>
 
 # Force termination only if it does not exit
@@ -127,15 +144,16 @@ kill -9 <PID>
 
 ```bash
 ./c/build/demo/opposition_demo
-./c/build/demo/finger_function_demo
+./c/build/demo/finger_gesture_demo
+./c/build/demo/finger_gesture_demo --dof 16 --gesture victory
 ./c/build/demo/gesture_dance_demo
-./c/build/demo/servo_classic_demo
+./c/build/demo/servo_sine_demo
 
 # Replace the endpoint and address with the intended device
 ./c/build/demo/gesture_dance_demo --port brainco:0 --slave-id 127 --side right --run
 ```
 
-候选姿态与 Python 默认值一致，包括 60/60/45 度波浪幅度、连续重叠手指脉冲和对掌时延迟屈指。它们不是经过标定的指尖接触坐标。示例要求 21 关节布局和匹配的手型；左手机械间隙仍需单独验证。
+候选姿态与 Python 默认值一致，包括 60/60/45 度波浪幅度、连续重叠手指脉冲和对掌时延迟屈指。它们不是经过标定的指尖接触坐标。上述候选姿态适用于 21 关节布局。对掌、手指功能和手势舞按识别到的 13、16 或 21 轴布局选择动作，经典正弦示例要求 21 轴。左手机械间隙仍需单独验证。
 
 通用参数包括 `--tempo`、`--repeat`、`--feedback-tolerance-deg`（默认 0.1 度，保留原有的 0 到 2 度可配置范围）和 `--skip-joints`（逗号分隔的逻辑索引，例如 `2,12,20`）。反馈容差不放宽发送目标的关节限位。排除的关节接收零 Kp、Kd、速度和前馈电流，不主动保持位置。仅容忍显式排除关节的堵转故障；新故障会停止序列。运行前需单独处理软件急停和零力模式，示例不会清故障或自动恢复。
 
@@ -150,12 +168,16 @@ kill -9 <PID>
 ## 单次控制
 
 `discrete_control` 演示整手单次位置、电流及 MIT 下发，无需 `open_servo()`，
-没有心跳或自动重发。需要已供电的 21 自由度 Revo3、SDK 支持的通信链路及
-Linux、macOS 或 Windows 环境。
+没有心跳或自动重发。整手和单轴范围使用已连接设备的 13、16 或 21 轴布局。
+13 轴布局的食指使用 3 个目标值，其余三指各 2 个。16 和 21 轴布局每指分别使用 3 和 4 个目标值。拇指位置、电流和 MIT 在 13、16、21 轴布局上分别使用 J9–J12、J12–J15 和 J16–J20。
+
+`streaming_control` 和 `mit_control` 按检测到的关节数构造命令。13/16 轴的 MIT 规划
+默认选 J1，可用 `--joint INDEX` 指定逻辑轴，用 `--range-fraction` 选择该轴限位范围
+内的目标。设备未提供速度限位时，使用 `--speed-limit-rpm` 指定应用侧上限。
 
 默认只读取当前姿态。添加 `--run` 后，位置模式下发当前姿态，电流模式下发
 零电流，MIT 模式下发当前姿态、kp=1、kd=0.1、零速度及零前馈电流。
-这些命令也可能改变支撑状态或电机行为，执行前应清空工作空间。
+这些命令可能改变电机行为或灵巧手的支撑状态。执行前，请移除手指运动范围内的障碍物，并确保灵巧手没有抓持或支撑物体。
 数组按逻辑关节顺序排列，单位为度、rpm、mA；MIT 第五项是前馈电流（mA）。
 目标保持由固件决定，关闭连接不会自动停止控制，应按安全 API 设计停止流程。
 发生错误后先检查状态再决定是否重试，命令可能已经生效。
@@ -169,12 +191,28 @@ Linux、macOS 或 Windows 环境。
 
 `device_operations` 示例也会刷新并打印电机 SN 和版本；触觉读取失败后保留已读取的电机缓存，并报告刷新错误。
 
-2.1.2 新增 `--scope joint|finger|thumb`，选择器与 `move_*` 一致：关节 0–20、手指 1=食指到 4=小指、拇指单独使用 thumb。局部下发只写所选关节；手指/拇指逐关节写入，非原子更新，失败后先检查状态。下面命令为只读；添加 `--run` 才下发。
+2.1.2 新增 `--scope joint|finger|thumb`，选择器与 `move_*` 一致：关节从 0 到当前关节数减 1、手指 1=食指到 4=小指、拇指单独使用 thumb。局部下发只写所选关节；手指/拇指逐关节写入，非原子更新，失败后先检查状态。下面命令为只读；添加 `--run` 才下发。
 
 ```bash
 python python/revo3/discrete_control.py --scope joint --joint-index 0 --mode position
 python python/revo3/discrete_control.py --scope finger --finger-index 1 --mode mit
 ./c/build/demo/discrete_control --scope thumb --mode current
+```
+
+## 设置保护电流
+
+`device_operations` 默认只读，按关节打印保护电流。13、16、21 DOF 均接受 101～600 mA 的整数，默认 500 mA。以下写入示例使用已连接的设备，整手和单关节写法任选其一。写入后请通过配置快照核对各关节的 `joint_protect_current_ma`，不要只看写入应答。拇指差动电机联动设置，需同时核对最后两个关节。
+
+```cpp
+hand.config().set_all_joint_protect_current(500);
+// Or set J0 only:
+// hand.config().set_joint_protect_current(0, 500);
+```
+
+```c
+int rc = revo3_device_set_all_joint_protect_current(device, 500.0f);
+// Or set J0 only:
+// int rc = revo3_device_set_joint_protect_current(device, 0, 500.0f);
 ```
 
 ## 设置从站 ID（SDK 2.1.2）

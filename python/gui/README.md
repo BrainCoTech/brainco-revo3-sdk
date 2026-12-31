@@ -1,8 +1,49 @@
 # BC Revo3 SDK GUI
 
+The GUI prefers `start_stream()` for motor state and main-link touch. Older SDKs without that method use `subscribe()`. Changing the polling rate recreates the subscriptions. The displayed data rate counts received samples.
+
+After connecting, open **Control source · Auto** in the lower right. Choose Auto, Manual only or Teaching / playback only. Finish any active operation before switching. Wait for a new joint sample when returning to manual control. Software stop remains available. Disconnect resets the policy to Auto.
+
+The window shows the local owner, manual and playback call rates, drag updates, and joint and touch feedback rates. Feedback depends on the selected tab. The ceiling and replacement ratio only apply to `submit_position()` on the same `Hand`. Slider drag, MIT playback and stop commands are unaffected. Older SDKs without ownership APIs cannot report the owner or set a limit.
+
 This GUI provides Revo3 Manager/Hand workflows for device control, telemetry,
-touch, diagnostics, and maintenance. Joint Configuration shows device-reported
-minimum and maximum positions in degrees as read-only values.
+touch, diagnostics, and maintenance.
+
+The GUI identifies standard serial numbers automatically and uses the SDK's
+`product_code` and `JointLayout` to populate the original motor control, MIT,
+motor configuration, system, and teaching views. Data collection writes four
+motor fields per active joint. On 13/16-DOF layouts, joint controls use the
+reported position limits. Teaching trajectories must match the connected joint
+count. The device-reported `speed_limits_available` flag controls the speed-limit
+editor.
+
+On 16-DOF hands, run a trajectory for the index, middle, ring, or pinky finger
+using duration or speed. Speed sets the planned duration from the selected
+finger's position feedback. Use the individual joint controls for the thumb.
+
+In Motor Control, MIT, and Joint Configuration, the four non-thumb groups run
+from fingertip to palm, with abduction at the bottom. The index finger appears
+as J11, J10, J9 on 16 DOF and M15, M14, M13, M12 on 21 DOF. The 16-DOF thumb
+shows only its logical IDs, J12–J15, in ascending order.
+
+Pass targets in ascending logical joint order to the SDK. For the index
+finger, `move_finger(1, ...)` takes J9, J10, J11 on 16 DOF and J12, J13, J14,
+J15 on 21 DOF. Whole-hand `move_to()` uses the same ascending order across
+the full layout. Joint Configuration shows device-reported minimum and maximum positions in degrees as read-only values.
+
+In **Motor Control**, select **Run Gesture Dance** on a 21-DOF hand or a
+right-hand PB1 in MIT mode. The PB1 dance uses the four non-thumb fingers.
+Select **Stop Dance** to interrupt the sequence. Check the software stop
+status before resuming motion.
+
+For an engineering unit with an unrecognized serial number, choose its known
+hardware in Manual Connect. PB1 and PT1 are 16 DOF. DB1 and DT1 are 13 DOF.
+The SDK rejects a manual selection that conflicts with the detected model.
+
+The finger and whole-hand preset poses use the 21-DOF pose mapping.
+Calibration, firmware maintenance and compact touch require hardware and
+firmware support. The GUI disables these operations on 13/16-DOF devices
+while their capability is unverified.
 
 Panels:
 
@@ -15,6 +56,8 @@ Panels:
 - Teaching mode
 - DFU
 - System configuration
+
+In trajectory mode, choose **Load gesture** and select Fist, Point, Victory V, or Open palm. This fills the target fields using the SDK without moving the hand. Review the angles and trajectory settings before selecting **Run All**.
 
 ## Collision Test Panel
 
@@ -51,7 +94,7 @@ to verify the interface. The commands below remain available from the repository
 
 ```bash
 python python/gui/main.py
-python python/gui/main.py --revo3-modbus
+python python/gui/main.py --modbus
 python python/gui/main.py --mock
 python python/gui/main.py --mock ut2
 python python/gui/main.py --mock uf1
@@ -77,11 +120,13 @@ The five UT2 tips and all five pads on UT2, UV3 and UV4 use unfolded diagrams ba
 
 The touch panel uses the SDK-provided `hand.touch.layout` to display available modules and signals without identifying the product again. If the layout is unavailable, it does not guess register mappings or physical coordinates.
 
+If automatic detection is unavailable, select the actual product code in the layout selector and enter the verified point counts requested by the dialog. The SDK maps the product and sensor locations; no layout identifiers or module IDs are needed. Reconnect to run automatic detection again.
+
 For `fingertip_force_torque`, the GUI shows force, torque, resultant force, status, and tare controls without a heatmap because the layout declares `point_count=0` and frames return `points=None`. The heatmap is shown only for fingertip force/torque layouts that declare point-array data.
 
 ## Known Touch Display Limitations
 
-The 36-point palm uses left/right coordinates. When the SDK returns 71 palm values, the GUI displays all 71 in channel order. Grid positions do not represent contact locations.
+The touch panel sizes each chart from the module’s `point_count`. For UT1, UF2, UF3, UV1, and UV2, the 36-point palm uses the hand-side coordinate map. The 71-point palm and other arrays without a coordinate map show each channel number and value from left to right, then top to bottom. The grid does not indicate physical contact positions.
 
 ## Logs and Diagnostics
 
@@ -127,5 +172,5 @@ The SDK requests low-latency serial behavior on Windows and Linux. When the USB 
 
 On Windows Modbus connections, the GUI identifies FTDI adapters from USB vendor ID `0x0403` or the serial-port manufacturer and product metadata. If an adaptive target of at least `60 Hz` remains below 70% of its target for the evaluation window, the GUI writes a one-time warning to the status bar and application log. The warning recommends checking **Device Manager > Ports > Port Settings > Advanced > Latency Timer**. It does not change the driver setting and does not identify the latency timer as the confirmed cause; transport and device limits can produce the same symptom.
 
-Use the [standalone fingertip SDK and examples](../revo3_fingertip/README.md)
-to capture and visualize data from independent vision-tactile fingertips (W5: UV1/UV3/UV6; W6: UV2/UV4/UV5).
+Independent vision-tactile sensor channels, dedicated runtimes, force models,
+and visualization tools are not part of the public Revo3 SDK examples.

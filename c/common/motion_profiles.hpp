@@ -85,4 +85,19 @@ inline std::vector<Step> profile(const std::string &kind) {
   };
   return {};
 }
+inline std::vector<float> gesture_target(int count, const std::string &name) {
+  if (count == 13 && name == "fist") return {91, 94, 91, 94, 91, 94, 0, 91, 94, 60, 55, 73, 26};
+  if (count == 13 && name == "point") return {91, 94, 91, 94, 91, 94, 0, 0, 0, 54, 92, 14, 70};
+  if (count == 13 && name == "victory") return {81, 91, 88, 73, 4, 0, 0, 0, 0, 54, 92, 14, 70};
+  if (count == 13 && name == "open") return {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  if (count == 16 && name == "fist") return {0, 91, 94, 0, 91, 94, 0, 91, 94, 0, 91, 94, 60, 55, 73, 26};
+  if (count == 16 && name == "point") return {0, 91, 94, 0, 91, 94, 0, 91, 94, 0, 0, 0, 54, 92, 14, 70};
+  if (count == 16 && name == "victory") return {0, 81, 91, 0, 88, 73, -10, 4, 0, 26, 0, 0, 54, 92, 14, 70};
+  if (count == 16 && name == "open") return {-40, 0, 0, -21, 0, 0, 4, 0, 0, 26, 0, 0, 0, 0, 0, 0};
+  if (count == 21 && name == "fist") return {0, 81, 91, 91, 0, 88, 91, 73, 0, 90, 91, 69, 0, 77, 91, 84, 68, 89, 83, 26, 0};
+  if (count == 21 && name == "point") return {0, 81, 91, 91, 0, 88, 91, 73, 0, 90, 91, 69, 0, -2, 2, -1, 39, 89, 28, 0, 47};
+  if (count == 21 && name == "victory") return {0, 81, 91, 91, 0, 88, 91, 73, -8, -2, 10, -11, 24, -3, 2, -1, 39, 89, 28, 0, 47};
+  if (count == 21 && name == "open") return {-30, -4, 0, 0, -11, -5, 0, 0, 7, -5, 0, 0, 30, -7, 0, 0, -4, 0, 0, 0, 0};
+  return {};
+}
 }  // namespace revo3_motion_demo

@@ -1,5 +1,7 @@
 """Revo3 data collection panel for the current GUI workflow."""
 
+import csv
+import math
 import time
 from datetime import datetime
 from pathlib import Path
@@ -28,12 +30,38 @@ if TYPE_CHECKING:
     from .shared_data import SharedDataManager
 
 
+def _sample_time(sample):
+    stamp = getattr(sample, "timestamp", None)
+    if stamp is None:
+        return None
+    return stamp.sec * 1_000_000_000 + stamp.nsec
+
+
+def _aligned_touch_samples(motors, touches):
+    """Use the latest preceding sample on the same clock, or mock order."""
+    next_index = 0
+    for index, motor in enumerate(motors):
+        if not touches:
+            yield None
+            continue
+        timestamp = _sample_time(motor)
+        if timestamp is None or _sample_time(touches[0]) is None:
+            yield touches[index * len(touches) // len(motors)]
+            continue
+        if motor.timestamp.clock != touches[0].timestamp.clock:
+            yield None
+            continue
+        while next_index < len(touches) and _sample_time(touches[next_index]) <= timestamp:
+            next_index += 1
+        yield touches[next_index - 1] if next_index else None
+
+
 class CollectorWorker(QObject):
     progress = Signal(int, int, float)
     log_message = Signal(str)
     finished = Signal(bool, str)
 
-    def __init__(self, shared_data, save_path, duration, freq, collect_motor, collect_touch):
+    def __init__(self, shared_data, save_path, duration, freq, collect_motor, collect_touch, joint_count):
         super().__init__()
         self.shared_data = shared_data
         self.save_path = save_path
@@ -41,6 +69,7 @@ class CollectorWorker(QObject):
         self.freq = freq
         self.collect_motor = collect_motor
         self.collect_touch = collect_touch
+        self.joint_count = joint_count
         self.is_running = True
 
     def stop(self):
@@ -56,7 +85,8 @@ class CollectorWorker(QObject):
             motor_freq = max(1, self.freq)
             touch_freq = min(20, motor_freq) if self.collect_touch else 0
             self.shared_data.stop()
-            self.shared_data.start(motor_freq, touch_freq)
+            if not self.shared_data.start(motor_freq, touch_freq):
+                raise RuntimeError("Cannot start motor feedback collection")
 
             start_time = time.time()
             total_samples = self.duration * motor_freq
@@ -65,9 +95,12 @@ class CollectorWorker(QObject):
                 self.progress.emit(current_count, total_samples, time.time() - start_time)
                 time.sleep(0.5)
 
+            motors = self.shared_data.revo3_motor_buffer.pop_all()
+            touch = self.shared_data.revo3_touch_buffer.pop_all()
             self.shared_data.stop()
-            self._write_csv(filename)
-            final_count = self.shared_data.revo3_motor_buffer.len() if self.shared_data.revo3_motor_buffer else 0
+            if not motors:
+                raise RuntimeError("No motor feedback was received")
+            final_count = self._write_csv(filename, motors, touch)
             self.finished.emit(True, f"Collection completed, {final_count} records")
         except Exception as e:
             import traceback
@@ -75,38 +108,52 @@ class CollectorWorker(QObject):
             traceback.print_exc()
             self.finished.emit(False, f"Collection failed: {e}")
 
-    def _write_csv(self, filename):
-        motor_data = self.shared_data.revo3_motor_buffer.pop_all() if self.shared_data.revo3_motor_buffer else []
-        touch_data = self.shared_data.revo3_touch_buffer.pop_all() if self.shared_data.revo3_touch_buffer else []
-        with open(filename, "w", encoding="utf-8") as f:
+    def _write_csv(self, filename, motor_data, touch_data):
+        with open(filename, "w", encoding="utf-8", newline="") as f:
+            writer = csv.writer(f)
             headers = ["index"]
             if self.collect_motor:
                 for prefix in ("status", "pos", "vel", "cur"):
-                    headers.extend(f"{prefix}_{i}" for i in range(REVO3_ULTRA_JOINT_COUNT))
+                    headers.extend(f"{prefix}_{i}" for i in range(self.joint_count))
             if self.collect_touch:
                 headers.extend(f"touch_summary_{i}" for i in range(42))
-            f.write(",".join(headers) + "\n")
+                layout = getattr(getattr(self.shared_data, "device", None), "touch_layout", None)
+                modules = getattr(layout, "modules", ()) or ()
+                tips = sorted(m.module_id for m in modules if m.layout_id.startswith("fingertip_force_torque"))
+                arrays = sorted(m.module_id for m in modules if m.layout_id.startswith("array_"))
+                headers.extend(f"touch_fn_mn_{mid}" for mid in tips)
+                headers.extend(f"touch_peak_{mid}" for mid in arrays)
+                samples = _aligned_touch_samples(motor_data, touch_data)
+            writer.writerow(headers)
 
             for idx, motor in enumerate(motor_data):
                 row = [str(idx)]
                 if self.collect_motor:
+                    speeds = getattr(motor, "velocities_rpm", None)
+                    if speeds is None:
+                        speeds = [value * 30 / math.pi for value in motor.velocities_rad_s]
                     values = [
-                        list(getattr(motor, "operating_states", []) or []),
-                        list(getattr(motor, "positions", []) or []),
-                        list(getattr(motor, "velocities", []) or []),
-                        list(getattr(motor, "currents", []) or []),
+                        motor.operating_states, motor.positions_deg, speeds, motor.currents_ma,
                     ]
                     for arr in values:
-                        row.extend(str(arr[i] if i < len(arr) else 0) for i in range(REVO3_ULTRA_JOINT_COUNT))
+                        if len(arr) != self.joint_count:
+                            raise ValueError("Motor feedback size does not match the joint layout")
+                        row.extend(arr)
                 if self.collect_touch:
-                    if touch_data:
-                        t_idx = min(idx * len(touch_data) // max(1, len(motor_data)), len(touch_data) - 1)
-                        summary = list(getattr(touch_data[t_idx], "summary", []) or [])
-                    else:
-                        summary = []
-                    row.extend(str(summary[i] if i < len(summary) else 0) for i in range(42))
-                f.write(",".join(row) + "\n")
+                    touch = next(samples)
+                    summary = getattr(touch, "summary_values", None) or getattr(touch, "summary", None) or []
+                    row.extend(summary if len(summary) == 42 else [None] * 42)
+                    forces = {
+                        m.module_id: m.resultant_force_mn
+                        for m in getattr(touch, "force_torque_modules", ())
+                        if getattr(m, "valid", True)
+                    }
+                    row.extend(forces.get(mid) for mid in tips)
+                    points = getattr(touch, "modules", ())
+                    row.extend(max(points[mid]) if mid < len(points) and points[mid] else None for mid in arrays)
+                writer.writerow(row)
         self.log_message.emit(f"CSV write completed: {len(motor_data)} rows")
+        return len(motor_data)
 
 
 class DataCollectorPanel(QWidget):
@@ -115,6 +162,8 @@ class DataCollectorPanel(QWidget):
         self.shared_data: Optional["SharedDataManager"] = None
         self.worker = None
         self.thread = None
+        self.joint_count = REVO3_ULTRA_JOINT_COUNT
+        self.previous_frequencies = None
         self._setup_ui()
 
     def _setup_ui(self):
@@ -179,8 +228,12 @@ class DataCollectorPanel(QWidget):
         if path:
             self.path_edit.setText(path)
 
-    def set_device(self, device, slave_id, device_info, shared_data=None):
+    def set_device(self, device, slave_id, device_info, shared_data=None, touch_available=True):
         self.shared_data = shared_data
+        self.joint_count = getattr(device, "joint_count", None) or REVO3_ULTRA_JOINT_COUNT
+        self.touch_check.setEnabled(touch_available)
+        if not touch_available:
+            self.touch_check.setChecked(False)
         self.start_btn.setEnabled(shared_data is not None)
 
     def clear_device(self):
@@ -189,8 +242,9 @@ class DataCollectorPanel(QWidget):
         self.start_btn.setEnabled(False)
 
     def _start_collection(self):
-        if not self.shared_data:
+        if not self.shared_data or self.is_collecting():
             return
+        self.previous_frequencies = (self.shared_data.motor_frequency, self.shared_data.touch_frequency)
         self.thread = QThread()
         self.worker = CollectorWorker(
             self.shared_data,
@@ -199,13 +253,17 @@ class DataCollectorPanel(QWidget):
             self.freq_spin.value(),
             self.motor_check.isChecked(),
             self.touch_check.isChecked(),
+            self.joint_count,
         )
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.progress.connect(self._on_progress)
         self.worker.log_message.connect(self._log)
         self.worker.finished.connect(self._on_finished)
+        self.worker.finished.connect(self.worker.deleteLater)
         self.worker.finished.connect(self.thread.quit)
+        self.thread.finished.connect(self._on_thread_finished)
+        self.thread.finished.connect(self.thread.deleteLater)
         self.thread.start()
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
@@ -216,14 +274,24 @@ class DataCollectorPanel(QWidget):
             self.worker.stop()
         self.stop_btn.setEnabled(False)
 
+    def is_collecting(self):
+        return self.thread is not None
+
     def _on_progress(self, count, total, elapsed):
         self.progress_bar.setValue(min(100, int(count * 100 / max(1, total))))
         self._log(f"Collected {count}/{total} samples, elapsed {elapsed:.1f}s")
 
     def _on_finished(self, success, message):
         self._log(("OK: " if success else "ERROR: ") + message)
-        self.start_btn.setEnabled(self.shared_data is not None)
         self.stop_btn.setEnabled(False)
+
+    def _on_thread_finished(self):
+        self.worker = None
+        self.thread = None
+        frequencies, self.previous_frequencies = self.previous_frequencies, None
+        if self.shared_data and frequencies:
+            self.shared_data.start(*frequencies)
+        self.start_btn.setEnabled(self.shared_data is not None)
 
     def _log(self, message):
         self.log_text.append(message)

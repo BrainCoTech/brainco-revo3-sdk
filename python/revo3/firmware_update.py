@@ -13,7 +13,7 @@ from common_init import cleanup_session, logger, parse_args_and_init, sdk
 
 
 async def main():
-    parser = argparse.ArgumentParser(add_help=True, description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, add_help=True, description=__doc__)
     parser.add_argument("firmware", help="Firmware .bin/.ota file path")
     parser.add_argument(
         "--target",
@@ -25,7 +25,7 @@ async def main():
         "--wait-secs",
         type=int,
         default=5,
-        help="DFU readiness wait in seconds (default: 5; SDK minimum: 15)",
+        help="DFU readiness wait in seconds (default: 5; SDK uses at least 15 seconds)",
     )
     parser.add_argument(
         "--timeout",
@@ -36,18 +36,15 @@ async def main():
     parser.add_argument(
         "--run",
         action="store_true",
+        required=True,
         help="Acknowledge that this command writes firmware and may reboot the device",
     )
     help_requested = "-h" in sys.argv[1:] or "--help" in sys.argv[1:]
     if "--run" not in sys.argv[1:] and not help_requested:
         parser.error("refusing firmware update without explicit --run acknowledgement")
-    ctx, args, remaining = await parse_args_and_init(sys.argv, parser)
+    ctx, args, _ = await parse_args_and_init(sys.argv, parser, strict=True)
     if ctx is None:
         return 1
-    if remaining:
-        logger.error("Unknown arguments: %s", " ".join(remaining))
-        await cleanup_session(ctx)
-        return 2
 
     firmware_path = Path(args.firmware).expanduser().resolve()
     if args.wait_secs < 0:

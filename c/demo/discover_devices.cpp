@@ -116,12 +116,16 @@ int main(int argc, char **argv) {
 
     std::printf("Detected %zu Revo3 device(s):\n", devices.size());
     for (const auto &device : devices) {
+      const std::string dof =
+          device.joint_layout.has_value()
+              ? std::to_string(device.joint_layout->joint_count)
+              : "unknown";
       std::printf(
-          "  protocol=%s port=%s slave=%u nominal=%u data=%u side=%s "
+          "  protocol=%s port=%s slave=%u nominal=%u data=%u dof=%s side=%s "
           "serial=%s firmware=%s\n",
           protocol_name(device.protocol_type), device.port_name.c_str(),
           device.slave_id, device.nominal_baudrate_bps,
-          device.data_baudrate_bps, side_name(device.hand_side),
+          device.data_baudrate_bps, dof.c_str(), side_name(device.hand_side),
           device.serial_number.empty() ? "unknown" : device.serial_number.c_str(),
           device.firmware_version.empty() ? "unknown"
                                           : device.firmware_version.c_str());

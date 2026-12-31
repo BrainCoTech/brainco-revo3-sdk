@@ -1,64 +1,34 @@
-#include <revo3/revo3.hpp>
-
+#include "../common/servo_example.hpp"
 #include <atomic>
-#include <chrono>
 #include <csignal>
-#include <cstdio>
-#include <cstring>
-#include <stdexcept>
-#include <thread>
-#include <vector>
 
 namespace {
-std::atomic<bool> g_running{true};
-void signal_handler(int) { g_running = false; }
+std::atomic<bool> running{true};
 }
 
-int main(int argc, char **argv) {
-  revo3::init_logging(LOG_LEVEL_INFO, true);
-  std::signal(SIGINT, signal_handler);
-  using namespace std::chrono_literals;
-
-  bool run = false;
-  revo3::DiscoveryOptions discovery;
-  for (int index = 1; index < argc; ++index) {
-    if (std::strcmp(argv[index], "--move") == 0 || std::strcmp(argv[index], "--run") == 0) {
-      run = true;
-    } else {
-      discovery.port = argv[index];
-    }
+int main(int argc, char **argv) try {
+  servo_example::Options opts;
+  if (!servo_example::parse(argc, argv, opts)) return 0;
+  std::signal(SIGINT, [](int) { running = false; });
+  revo3::Manager manager;
+  auto hand = manager.connect_auto(opts.device);
+  auto target = servo_example::checked_positions(hand, opts);
+  const auto initial = target[opts.joint];
+  auto session = hand.motion().open_servo(std::chrono::milliseconds(100));
+  servo_example::schedule(opts, [&](double phase) {
+    if (!running) return false;
+    target[opts.joint] = initial + opts.offset * (1 - std::cos(6.283185307179586 * phase)) / 2;
+    session.send_position(target);
+    return true;
+  });
+  if (running && opts.offset != 0) {
+    target[opts.joint] = initial;
+    session.send_position(target);
   }
-  if (!run) {
-    std::fprintf(stderr,
-                 "Pass --move after checking the work area and independent "
-                 "stop path\n");
-    return 2;
-  }
-
-  try {
-    revo3::Manager manager;
-    auto hand = manager.connect_auto(discovery);
-    const auto layout = hand.joint_layout();
-    if (!layout) {
-      throw std::runtime_error("Joint layout is unavailable");
-    }
-    const auto state = hand.state().snapshot();
-    std::vector<float> hold(state.motors.positions_deg,
-                            state.motors.positions_deg + layout->joint_count);
-
-    auto session = hand.motion().open_servo();
-    const auto deadline = std::chrono::steady_clock::now() + 1s;
-    // Break loop gracefully on SIGINT (Ctrl+C)
-    while (g_running && std::chrono::steady_clock::now() < deadline) {
-      session.send_position(hold);
-      std::this_thread::sleep_for(20ms);
-    }
-    std::printf("Servo session state before close: %d\n",
-                static_cast<int>(session.state()));
-    session.close();
-    return 0;
-  } catch (const std::exception &error) {
-    std::fprintf(stderr, "Error: %s\n", error.what());
-    return 1;
-  }
+  std::printf("Servo session state before close: %d\n", static_cast<int>(session.state()));
+  session.close();
+  return 0;
+} catch (const std::exception &error) {
+  std::fprintf(stderr, "%s\n", error.what());
+  return 1;
 }

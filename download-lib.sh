@@ -7,7 +7,7 @@ DIST_DIR="${SCRIPT_DIR}/dist"
 VERSION_FILE="${SCRIPT_DIR}/VERSION"
 
 # Configuration
-LIB_VERSION="v2.3.5"
+LIB_VERSION="v2.4.0"
 BASE_URL="https://app.brainco.cn/universal/bc-revo3-sdk/libs/${LIB_VERSION}"
 DEPENDENCY_MODE="bundled"
 for arg in "$@"; do
@@ -41,40 +41,30 @@ has_current_cpp_header() {
 # Determine platform and library name
 OS_TYPE=$(uname -s)
 ARCH=$(uname -m)
-IS_ARM64=$([[ "$ARCH" == "aarch64" ]] && echo 1 || echo 0)
 echo_y "OS type: $OS_TYPE, ARCH: $ARCH"
 case "$OS_TYPE" in
 "Linux")
-  # 加载系统发行版信息
-  if [ -f /etc/os-release ]; then
-    . /etc/os-release
-  fi
-
-  # 根据系统和架构设置ZIP文件名
-  if [[ "$ID" == "ubuntu" && "$VERSION_ID" == "22.04" ]]; then
-    LIB_PREFIX="linux"
-    # LIB_PREFIX="ubuntu-22"
-  else
-    LIB_PREFIX="linux"
-  fi
-
-  ARM64_SUFFIX=""
-  [[ $IS_ARM64 -eq 1 ]] && ARM64_SUFFIX="-arm64"
-  LIB_NAME="${LIB_PREFIX}${ARM64_SUFFIX}"
+  PLATFORM=linux
   SDK_LIBRARY_RELATIVE="shared/linux/libbc_revo3_sdk.so"
   ;;
 "Darwin")
-  LIB_NAME="mac"
+  PLATFORM=macos
   SDK_LIBRARY_RELATIVE="shared/mac/libbc_revo3_sdk.dylib"
   ;;
-"msys" | "MINGW"*)
-  LIB_NAME="win"
+msys | MINGW* | MSYS* | CYGWIN* | Windows_NT)
+  PLATFORM=windows
   SDK_LIBRARY_RELATIVE="shared/win/bc_revo3_sdk.dll"
   ;;
 *)
   echo_r "Error: This script does not support your platform ($OS_TYPE)"
   exit 1
   ;;
+esac
+
+case "$ARCH" in
+  aarch64 | arm64) ARCHIVE_ARCH=arm64 ;;
+  x86_64) ARCHIVE_ARCH=x64 ;;
+  *) echo_r "Unsupported SDK archive architecture: $ARCH"; exit 1 ;;
 esac
 
 if [ "$DEPENDENCY_MODE" = "system" ] && [ "$OS_TYPE" != "Linux" ]; then
@@ -122,8 +112,10 @@ if [ -f "$VERSION_FILE" ] && grep -Fqx "[bc-revo3-sdk] Version: $LIB_VERSION" "$
   exit 0
 fi
 
-ZIP_NAME="${LIB_NAME}.zip"
-[ "$DEPENDENCY_MODE" != "system" ] || ZIP_NAME="${LIB_NAME}-system.zip"
+ARCHIVE_VERSION=$(printf '%s' "${LIB_VERSION#v}" | tr '-' '_')
+ZIP_NAME="bc_revo3_sdk_cpp_${ARCHIVE_VERSION}_${PLATFORM}_${ARCHIVE_ARCH}"
+[ "$DEPENDENCY_MODE" != "system" ] || ZIP_NAME="${ZIP_NAME}_system"
+ZIP_NAME="${ZIP_NAME}.zip"
 DOWNLOAD_URL="${BASE_URL}/${ZIP_NAME}?$(date +%s)" # Timestamp for uniqueness
 DOWNLOAD_DIR=$(mktemp -d "$SCRIPT_DIR/.bc-revo3-sdk.XXXXXX")
 ZIP_PATH="$DOWNLOAD_DIR/$ZIP_NAME"
@@ -132,7 +124,7 @@ trap 'rm -rf "$DOWNLOAD_DIR"' EXIT
 mkdir -p "$EXTRACT_DIR"
 
 # Download library
-echo_y "[bc-revo3-sdk] Downloading (${LIB_VERSION}) for ${LIB_NAME}..."
+echo_y "[bc-revo3-sdk] Downloading (${LIB_VERSION}) for ${PLATFORM} ${ARCHIVE_ARCH}..."
 
 DOWNLOAD_SUCCESS=0
 
@@ -228,19 +220,10 @@ if ! mv "$STAGED_DIST" "$DIST_DIR"; then
 fi
 rm -rf "$PREVIOUS_DIST"
 
-case "$OS_TYPE" in
-"Linux")
-  # 可以拷贝到系统目录
-  # sudo cp -vf dist/shared/linux/*.so /usr/lib/
-  # sudo ln -s /usr/lib/libusbcanfd.so /usr/lib/libusbcanfd.so.1.0.10
-  ;;
-"Darwin")
-  ;;
-"msys" | "MINGW"*)
+if [ "$PLATFORM" = "windows" ]; then
   mkdir -p "$SCRIPT_DIR/python/dll"
   cp -vf "$DIST_DIR"/shared/win/*.dll "$SCRIPT_DIR/python/dll/"
-  ;;
-esac
+fi
 
 # Create VERSION file
 echo_y "[bc-revo3-sdk] Creating version file..."
@@ -250,4 +233,4 @@ Dependencies: ${DEPENDENCY_MODE}
 Update Time: $(date)
 EOF
 
-echo_y "[bc-revo3-${LIB_NAME}-sdk] (${LIB_VERSION}) downloaded successfully to ${DIST_DIR}"
+echo_y "[bc-revo3-sdk] (${LIB_VERSION}) downloaded successfully to ${DIST_DIR}"

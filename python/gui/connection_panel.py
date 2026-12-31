@@ -37,6 +37,17 @@ PROTOCOL_LABELS = {
     PROTO_CANFD: "CANFD",
 }
 
+MANUAL_MODELS = (
+    ("Pro", "PB1", 16, "basic"),
+    ("ProTouch", "PT1", 16, "touch"),
+    ("Basic", "DB1", 13, "basic"),
+    ("BasicTouch", "DT1", 13, "touch"),
+)
+
+
+def _manual_model_text(code, count, feature):
+    return f"{code} · {tr(f'connection_model_{feature}')} · {count} DOF"
+
 
 def protocol_key_to_label(protocol_key) -> str:
     return PROTOCOL_LABELS.get(protocol_key or "", protocol_key or "")
@@ -85,12 +96,38 @@ def list_serial_ports():
     return ports
 
 
+async def _close_connection_resource(resource):
+    # A shutdown request can arrive while an earlier failure is being cleaned up.
+    closing = asyncio.ensure_future(resource.close())
+    try:
+        await asyncio.shield(closing)
+    except asyncio.CancelledError:
+        await closing
+        raise
+
+
 class AsyncConnectionWorker(QObject):
     done = Signal()
 
     def __init__(self):
         super().__init__()
         self._task_control = AsyncTaskControl()
+        self.expected_serial = ""
+        self.pending_context = None
+
+    async def _initialize(self, ctx, device):
+        try:
+            info = await ctx.get_device_info(device.slave_id)
+            if self.expected_serial and getattr(info, "serial_number", "") != self.expected_serial:
+                raise RuntimeError("Device serial number changed after reconnect")
+            await ctx.initialize_touch_metadata()
+            return info
+        except (Exception, asyncio.CancelledError):
+            try:
+                await _close_connection_resource(ctx)
+            except Exception as error:
+                print(f"Could not close incomplete connection: {error}")
+            raise
 
     def _start_task(self, loop, coroutine):
         return self._task_control.start(loop, coroutine)
@@ -123,6 +160,7 @@ class AutoDetectWorker(AsyncConnectionWorker):
             asyncio.set_event_loop(loop)
             task = self._start_task(loop, self._auto_detect_and_connect())
             result = loop.run_until_complete(task)
+            self.pending_context = result[0]
             self.finished.emit(*result)
         except asyncio.CancelledError:
             pass
@@ -139,6 +177,8 @@ class AutoDetectWorker(AsyncConnectionWorker):
 
     async def _auto_detect_and_connect(self):
         device = await self._auto_detect()
+        protocol_key = sdk_protocol_to_key(device.protocol_type) or PROTO_AUTO
+        protocol_label = get_protocol_display_name(device.protocol_type)
         self.progress.emit("Connecting to Revo3 device...")
         try:
             ctx = await asyncio.wait_for(
@@ -149,10 +189,7 @@ class AutoDetectWorker(AsyncConnectionWorker):
             raise TimeoutError(
                 f"Timed out connecting to the detected device after {CONNECT_TIMEOUT_SECONDS:.0f}s"
             ) from error
-        await ctx.initialize_touch_metadata()
-        device_info = await ctx.get_device_info(device.slave_id)
-        protocol_key = sdk_protocol_to_key(device.protocol_type) or PROTO_AUTO
-        protocol_label = get_protocol_display_name(device.protocol_type)
+        device_info = await self._initialize(ctx, device)
         return ctx, device.slave_id, device_info, protocol_key, protocol_label, device
 
     async def _auto_detect(self):
@@ -175,9 +212,12 @@ class AutoDetectWorker(AsyncConnectionWorker):
                     # Python awaitable does not stop an already-running native
                     # CANFD scan, which can leave the global scan reservation busy
                     # while the GUI starts its next retry.
+                    expected_serial = getattr(self, "expected_serial", "")
+                    # Widen the search only when we can identify the original hand.
+                    search_other_ports = bool(expected_serial and attempt == 2)
                     devices = await manager.discover(
-                        scan_all=False,
-                        port=self.port,
+                        scan_all=search_other_ports,
+                        port=None if search_other_ports else self.port,
                         protocol=protocol,
                         slave_id=self.slave_id,
                         modbus_baudrate=self.modbus_baudrate,
@@ -188,9 +228,11 @@ class AutoDetectWorker(AsyncConnectionWorker):
                     last_error = error
                     devices = []
                 finally:
-                    await manager.close()
-                if devices:
-                    return devices[0]
+                    await _close_connection_resource(manager)
+                for candidate in devices:
+                    serial = getattr(candidate, "serial_number", "")
+                    if not expected_serial or serial == expected_serial or (not serial and not search_other_ports):
+                        return candidate
             if attempt < 2:
                 await asyncio.sleep(1.5)
 
@@ -205,7 +247,7 @@ class AutoDetectWorker(AsyncConnectionWorker):
 
 
 class ManualConnectWorker(AsyncConnectionWorker):
-    finished = Signal(object, int, object, str, str)
+    finished = Signal(object, int, object, str, str, object, object)
     error = Signal(str)
 
     def __init__(self, protocol_key, params):
@@ -220,12 +262,15 @@ class ManualConnectWorker(AsyncConnectionWorker):
             asyncio.set_event_loop(loop)
             task = self._start_task(loop, self._connect())
             ctx, slave_id, device_info = loop.run_until_complete(task)
+            self.pending_context = ctx
             self.finished.emit(
                 ctx,
                 slave_id,
                 device_info,
                 self.protocol_key,
                 protocol_key_to_label(self.protocol_key),
+                ctx.detected,
+                self.params.get("model"),
             )
         except asyncio.CancelledError:
             pass
@@ -259,21 +304,30 @@ class ManualConnectWorker(AsyncConnectionWorker):
                     broadcast=True,
                 )
             finally:
-                await manager.close()
+                await _close_connection_resource(manager)
             if not devices:
                 raise RuntimeError("No Revo3 device found")
             device = devices[0]
             try:
+                model_name = self.params.get("model")
+                model = getattr(sdk.Revo3Model, model_name) if model_name else None
+                detected_model = getattr(device, "model", None)
+                if detected_model is not None and model is not None and model != detected_model:
+                    raise RuntimeError(tr("connection_model_conflict"))
+                connect = (
+                    GuiHandAdapter.connect(sdk, device, model=model)
+                    if model is not None and detected_model is None
+                    else GuiHandAdapter.connect(sdk, device)
+                )
                 ctx = await asyncio.wait_for(
-                    GuiHandAdapter.connect(sdk, device),
+                    connect,
                     timeout=CONNECT_TIMEOUT_SECONDS,
                 )
             except asyncio.TimeoutError as error:
                 raise TimeoutError(
                     f"Timed out connecting to the detected device after {CONNECT_TIMEOUT_SECONDS:.0f}s"
                 ) from error
-            await ctx.initialize_touch_metadata()
-            return ctx, device.slave_id, await ctx.get_device_info(device.slave_id)
+            return ctx, device.slave_id, await self._initialize(ctx, device)
 
         raise RuntimeError(f"Unsupported protocol: {self.protocol_key}")
 
@@ -289,7 +343,7 @@ class ManualConnectWorker(AsyncConnectionWorker):
                 broadcast=True,
             )
         finally:
-            await manager.close()
+            await _close_connection_resource(manager)
         if devices:
             return devices[0]
         raise RuntimeError("No CANFD Revo3 device found")
@@ -307,10 +361,15 @@ class ConnectionPanel(QWidget):
         self.protocol = None
         self.protocol_key = None
         self.last_protocol_key = None
+        self.last_serial = ""
+        self._discard_worker = False
+        self._closing = False
+        self._retry_close = False
         self.last_slave_id = None
         self.last_reconnect_port = None
         self.last_reconnect_protocol = None
         self.last_modbus_baudrate = None
+        self.last_model_override = None
         self._last_connect_succeeded = False
         self.revo3_modbus = revo3_modbus
         self.mock_type = mock_type
@@ -394,6 +453,13 @@ class ConnectionPanel(QWidget):
         self.canfd_frame.setVisible(False)
         layout.addWidget(self.canfd_frame)
 
+        self.model_combo = QComboBox()
+        self.model_combo.addItem(tr("connection_model_auto"), None)
+        for model, code, count, feature in MANUAL_MODELS:
+            self.model_combo.addItem(_manual_model_text(code, count, feature), model)
+        self.model_combo.setVisible(False)
+        layout.addWidget(self.model_combo)
+
         self.auto_detect_btn = QPushButton(tr("btn_auto_detect"))
         self.auto_detect_btn.clicked.connect(self._on_auto_detect)
         layout.addWidget(self.auto_detect_btn)
@@ -463,11 +529,15 @@ class ConnectionPanel(QWidget):
         self.auto_detect_btn.setText(tr("btn_auto_detect"))
         self.connect_btn.setText(tr("btn_connect"))
         self.disconnect_btn.setText(tr("btn_disconnect"))
+        self.model_combo.setItemText(0, tr("connection_model_auto"))
+        for index, (_, code, count, feature) in enumerate(MANUAL_MODELS, start=1):
+            self.model_combo.setItemText(index, _manual_model_text(code, count, feature))
 
     def _on_protocol_changed(self, _label):
         protocol_key = self.protocol_combo.currentData()
         self.modbus_frame.setVisible(protocol_key == PROTO_MODBUS)
         self.canfd_frame.setVisible(protocol_key == PROTO_CANFD)
+        self.model_combo.setVisible(protocol_key != PROTO_AUTO)
         self.connect_btn.setVisible(protocol_key != PROTO_AUTO)
         self.auto_detect_btn.setVisible(protocol_key == PROTO_AUTO)
         if protocol_key == PROTO_MODBUS:
@@ -491,7 +561,7 @@ class ConnectionPanel(QWidget):
         if sdk is None:
             self.status_label.setText("SDK not installed")
             return
-        if self._thread is not None and self._thread.isRunning():
+        if self._closing or self._thread is not None or self.ctx is not None:
             return
         self._last_connect_succeeded = False
         self._set_connecting_state()
@@ -510,16 +580,21 @@ class ConnectionPanel(QWidget):
         if protocol_key == PROTO_MODBUS:
             modbus_baudrate = int_to_baudrate(int(self.baudrate_combo.currentText()))
 
-        self._thread = QThread()
-        self.worker = AutoDetectWorker(
+        worker = AutoDetectWorker(
             protocol=protocol,
             port=port,
             scan_all=False,
             modbus_baudrate=modbus_baudrate,
         )
+        self._start_worker(worker)
+
+    def _start_worker(self, worker):
+        self._thread = QThread()
+        self.worker = worker
         self.worker.moveToThread(self._thread)
         self._thread.started.connect(self.worker.run)
-        self.worker.progress.connect(self._on_progress)
+        if isinstance(worker, AutoDetectWorker):
+            self.worker.progress.connect(self._on_progress)
         self.worker.finished.connect(self._on_connect_success)
         self.worker.error.connect(self._on_connect_error)
         self.worker.done.connect(self.worker.deleteLater)
@@ -528,7 +603,9 @@ class ConnectionPanel(QWidget):
         self._thread.finished.connect(self._thread.deleteLater)
         self._thread.start()
 
-    async def _auto_detect_device(self, protocol, port, slave_id=None, modbus_baudrate=None):
+    async def _auto_detect_device(
+        self, protocol, port, slave_id=None, modbus_baudrate=None, **discovery_options
+    ):
         for attempt in range(3):
             manager = sdk.Manager()
             try:
@@ -538,6 +615,7 @@ class ConnectionPanel(QWidget):
                     protocol=protocol,
                     slave_id=slave_id,
                     modbus_baudrate=modbus_baudrate,
+                    **discovery_options,
                 )
                 if devices:
                     return devices[0]
@@ -551,32 +629,76 @@ class ConnectionPanel(QWidget):
 
         raise RuntimeError("No Revo3 device found")
 
-    def _on_detect_success(self, device):
+    async def _init_detected_device(
+        self, device, *, expected_serial="", target_bps=None, model_override=None
+    ):
+        model = getattr(sdk.Revo3Model, model_override) if model_override else None
+        detected_model = getattr(device, "model", None)
+        if model is not None and detected_model is not None and model != detected_model:
+            raise RuntimeError("Detected device model differs from the selected model")
+        connect_options = {"model": model} if model is not None and detected_model is None else {}
+        ctx = await GuiHandAdapter.connect(sdk, device, **connect_options)
         try:
-            ctx, slave_id, device_info, protocol_key, protocol_label = run_in_new_loop(
-                lambda: self._init_detected_device(device)
-            )
-            self._on_connect_success(
-                ctx,
-                slave_id,
-                device_info,
-                protocol_key,
-                protocol_label,
-                detected_device=device,
-            )
-        except Exception as e:
-            self._on_connect_error(str(e))
-
-    async def _init_detected_device(self, device):
-        ctx = await GuiHandAdapter.connect(sdk, device)
-        await ctx.initialize_touch_metadata()
-        device_info = await ctx.get_device_info(device.slave_id)
+            device_info = await ctx.get_device_info(device.slave_id)
+            if expected_serial and getattr(device_info, "serial_number", "") != expected_serial:
+                raise RuntimeError("Device serial number changed after reconnect")
+            if target_bps is not None:
+                reported = await ctx.get_canfd_baudrate()
+                if reported != target_bps:
+                    raise RuntimeError(f"Device reported {reported} bps, expected {target_bps} bps")
+            await ctx.initialize_touch_metadata()
+        except (Exception, asyncio.CancelledError):
+            try:
+                await ctx.close()
+            except Exception:
+                pass
+            raise
 
         protocol_key = sdk_protocol_to_key(device.protocol_type)
         protocol_label = get_protocol_display_name(device.protocol_type)
         return ctx, device.slave_id, device_info, protocol_key, protocol_label
 
+    def reconnect_at_canfd_baudrate(self, baudrate, target_bps, serial_number):
+        port = self.last_reconnect_port
+        slave_id = self.slave_id
+        model_override = getattr(self, "last_model_override", None)
+        if self._on_disconnect() is False:
+            raise RuntimeError("The previous connection is still active")
+        if not port or slave_id is None:
+            raise RuntimeError("The previous CANFD port or slave ID is unavailable")
+        self._set_connecting_state()
+        detected, connection = run_in_new_loop(
+            lambda: self._verify_canfd_baudrate(
+                port, slave_id, baudrate, target_bps, serial_number, model_override
+            )
+        )
+        connect_options = {"model_override": model_override} if model_override else {}
+        self._on_connect_success(*connection, detected_device=detected, **connect_options)
+
+    async def _verify_canfd_baudrate(
+        self, port, slave_id, baudrate, target_bps, serial_number, model_override
+    ):
+        await asyncio.sleep(0.5)
+        detected = await self._auto_detect_device(
+            sdk.ProtocolType.CanFd,
+            port,
+            slave_id,
+            canfd_data_baudrate=baudrate,
+            broadcast=False,
+        )
+        if serial_number and detected.serial_number and detected.serial_number != serial_number:
+            raise RuntimeError("Device serial number changed after reconnect")
+        connection = await self._init_detected_device(
+            detected,
+            expected_serial=serial_number,
+            target_bps=target_bps,
+            model_override=model_override,
+        )
+        return detected, connection
+
     def _on_connect(self):
+        if self._closing or self._thread is not None or self.ctx is not None:
+            return
         if self.mock_type:
             self._connect_mock()
             return
@@ -605,46 +727,64 @@ class ConnectionPanel(QWidget):
         else:
             self.status_label.setText(f"Unknown protocol: {protocol_key}")
             return
+        params["model"] = self.model_combo.currentData()
         self._set_connecting_state()
         self._start_manual_connect(protocol_key, params, "Connecting...")
 
     def _start_manual_connect(self, protocol_key, params, status_text):
         self._last_connect_succeeded = False
         self.status_label.setText(status_text)
-        self._thread = QThread()
-        self.worker = ManualConnectWorker(protocol_key, params)
-        self.worker.moveToThread(self._thread)
-        self._thread.started.connect(self.worker.run)
-        self.worker.finished.connect(self._on_connect_success)
-        self.worker.error.connect(self._on_connect_error)
-        self.worker.done.connect(self.worker.deleteLater)
-        self.worker.done.connect(self._thread.quit)
-        self._thread.finished.connect(self._clear_worker_thread)
-        self._thread.finished.connect(self._thread.deleteLater)
-        self._thread.start()
+        worker = ManualConnectWorker(protocol_key, params)
+        worker.expected_serial = params.get("expected_serial", "")
+        self._start_worker(worker)
 
     def _clear_worker_thread(self):
+        self._close_pending_context()
         self._thread = None
         self.worker = None
+        self._discard_worker = False
+        if self._retry_close:
+            self._retry_close = False
+            QTimer.singleShot(0, self.window().close)
 
-    def shutdown_worker(self, timeout_ms=1000):
+    def shutdown_worker(self, timeout_ms=0):
+        first_request = not self._closing
+        self._closing = True
         thread = self._thread
-        if thread is None or not thread.isRunning():
-            return True
         worker = self.worker
-        if worker is not None and hasattr(worker, "cancel"):
-            worker.cancel()
-        thread.quit()
-        return thread.wait(max(int(timeout_ms), 0))
+        if thread is not None and thread.isRunning():
+            # Repeated close requests must not interrupt SDK cleanup.
+            if first_request and not self._discard_worker:
+                worker.cancel()
+            thread.quit()
+            if not thread.wait(max(int(timeout_ms), 0)):
+                self._retry_close = True
+                return False
+        self._retry_close = False
+        self._close_pending_context()
+        return True
+
+    def _close_pending_context(self):
+        worker = self.worker
+        if worker is not None and worker.pending_context is not None:
+            # Qt may still have the finished signal queued while closeEvent waits.
+            ctx = worker.pending_context
+            worker.pending_context = None
+            try:
+                run_in_new_loop(ctx.close)
+            except Exception as error:
+                print(f"Could not close pending connection: {error}")
 
     def reconnect_last_device(self):
+        if self._closing or self._thread is not None:
+            return
         if self.mock_type:
             self._connect_mock()
             return
 
         # Disconnect old context to free up serial port for auto-detect
-        if self.ctx is not None:
-            self._on_disconnect()
+        if self.ctx is not None and self._on_disconnect() is False:
+            return
 
         if (
             self._last_connect_succeeded
@@ -652,25 +792,38 @@ class ConnectionPanel(QWidget):
             and self.last_reconnect_port
             and self.last_slave_id
         ):
-            self._set_connecting_state()
-            try:
-                self._on_progress("Reconnecting last Revo3 device...")
-                device = run_in_new_loop(
-                    lambda: self._auto_detect_device(
-                        self.last_reconnect_protocol,
-                        self.last_reconnect_port,
-                        self.last_slave_id,
-                        self.last_modbus_baudrate,
-                    )
+            if self.last_model_override is not None:
+                params = {
+                    "model": self.last_model_override,
+                    "slave_id": self.last_slave_id,
+                    "port": self.last_reconnect_port,
+                }
+                if self.last_serial:
+                    params["expected_serial"] = self.last_serial
+                if self.last_protocol_key == PROTO_MODBUS:
+                    params["baudrate"] = str(baudrate_to_int(self.last_modbus_baudrate))
+                self._set_connecting_state()
+                self._start_manual_connect(
+                    self.last_protocol_key, params, "Reconnecting last Revo3 device..."
                 )
-                self._on_detect_success(device)
                 return
-            except Exception as e:
-                print(f"Fast reconnect failed, falling back to full scan: {e}")
+            self._set_connecting_state()
+            self._on_progress("Reconnecting last Revo3 device...")
+            worker = AutoDetectWorker(
+                protocol=self.last_reconnect_protocol,
+                port=self.last_reconnect_port,
+                slave_id=self.last_slave_id,
+                modbus_baudrate=self.last_modbus_baudrate,
+            )
+            worker.expected_serial = self.last_serial
+            self._start_worker(worker)
+            return
 
         self._on_auto_detect()
 
     def _connect_mock(self):
+        if self._closing or self.ctx is not None or self._thread is not None:
+            return
         try:
             from .mock_device import MockHand
 
@@ -684,6 +837,7 @@ class ConnectionPanel(QWidget):
     def _set_connecting_state(self):
         self.auto_detect_btn.setEnabled(False)
         self.connect_btn.setEnabled(False)
+        self.model_combo.setEnabled(False)
         self.status_indicator.setText("● Connecting...")
         self.status_indicator.setStyleSheet(CONNECTION_STATUS_STYLES["connecting"])
 
@@ -698,13 +852,20 @@ class ConnectionPanel(QWidget):
         protocol_key,
         protocol_label,
         detected_device=None,
+        model_override=None,
     ):
+        if self._closing or self._discard_worker:
+            return
+        if self.worker is not None:
+            self.worker.pending_context = None
+        self.last_serial = getattr(device_info, "serial_number", "") or ""
         self.ctx = ctx
         self.slave_id = slave_id
         self.protocol_key = protocol_key
         self.protocol = protocol_label
         self.last_protocol_key = protocol_key
         self.last_slave_id = slave_id
+        self.last_model_override = model_override
         self._last_connect_succeeded = True
         if detected_device is not None:
             self.last_reconnect_port = detected_device.port_name
@@ -776,6 +937,7 @@ class ConnectionPanel(QWidget):
         self.slave_id_spin.setEnabled(False)
         self.canfd_port_combo.setEnabled(False)
         self.canfd_slave_spin.setEnabled(False)
+        self.model_combo.setEnabled(False)
 
         self.auto_detect_btn.setEnabled(False)
         self.connect_btn.setEnabled(False)
@@ -825,13 +987,23 @@ class ConnectionPanel(QWidget):
         }
 
     def _on_connect_error(self, error):
+        if self._closing or self._discard_worker:
+            return
         self.auto_detect_btn.setEnabled(True)
         self.connect_btn.setEnabled(True)
+        self.model_combo.setEnabled(True)
         self.status_indicator.setText("● Error")
         self.status_indicator.setStyleSheet(CONNECTION_STATUS_STYLES["error"])
         self.status_label.setText(error)
 
     def _on_disconnect(self):
+        can_disconnect = getattr(self, "can_disconnect", None)
+        if can_disconnect is not None and not can_disconnect():
+            return False
+        if self.worker is not None and self.ctx is None and not self._discard_worker:
+            # A successful result may already be queued for delivery by Qt.
+            self._discard_worker = True
+            self.worker.cancel()
         if self.ctx:
             self.about_to_disconnect.emit()
             try:
@@ -851,6 +1023,7 @@ class ConnectionPanel(QWidget):
         self.slave_id_spin.setEnabled(True)
         self.canfd_port_combo.setEnabled(True)
         self.canfd_slave_spin.setEnabled(True)
+        self.model_combo.setEnabled(True)
         # Update button visibilities based on current protocol dropdown selection
         current_proto = self.protocol_combo.currentData()
         self.connect_btn.setVisible(current_proto != PROTO_AUTO)
@@ -862,4 +1035,6 @@ class ConnectionPanel(QWidget):
         self.status_indicator.setText("● Disconnected")
         self.status_indicator.setStyleSheet(CONNECTION_STATUS_STYLES["disconnected"])
         self.info_labels["hardware"].setText("")
+        self.info_labels["firmware"].clear()
+        self.info_labels["serial"].clear()
         self.disconnected.emit()

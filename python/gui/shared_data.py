@@ -11,6 +11,7 @@ from PySide6.QtCore import QObject, QTimer, Qt, Signal
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from common_imports import sdk, logger
+from utils import enum_name
 
 from .constants import MOTOR_BUFFER_SIZE, TOUCH_BUFFER_SIZE
 
@@ -33,8 +34,6 @@ DRAG_MOTOR_FREQ = 0
 SUBSCRIPTION_ERROR_LOG_INTERVAL_S = 2.0
 CONNECTION_FAILED_THRESHOLD = 3
 COLLECTOR_SHUTDOWN_GRACE_S = 1.0
-COLLECTOR_CONFIG_WARN_AFTER_S = 0.5
-COLLECTOR_CONFIG_REPEAT_WARN_AFTER_S = 2.0
 COLLECTOR_LIFECYCLE_WARN_AFTER_S = 0.5
 COLLECTOR_LIFECYCLE_REPEAT_WARN_AFTER_S = 2.0
 
@@ -51,10 +50,7 @@ def _sdk_error_text(error) -> str:
 def _is_connection_failed(error) -> bool:
     """Return whether an SDK error explicitly reports a lost connection."""
     code = getattr(error, "code", None)
-    code_name = getattr(code, "name", None)
-    if code_name == "ConnectionFailed":
-        return True
-    return str(code).rsplit(".", 1)[-1] == "ConnectionFailed"
+    return enum_name(code) == "ConnectionFailed"
 
 
 def _serial_port_metadata_is_ftdi(port_info, port_name):
@@ -259,7 +255,7 @@ class MockBuffer:
 
 
 class _SubscriptionCollector:
-    """Run the public 2.x pull subscriptions on a dedicated event loop."""
+    """Run the public pull subscriptions on a dedicated event loop."""
 
     def __init__(
         self,
@@ -278,6 +274,7 @@ class _SubscriptionCollector:
         self.connection_lost_callback = connection_lost_callback
         self._thread = None
         self._stop = threading.Event()
+        self._started = threading.Event()
         self._connection_failed_counts = {"motor": 0, "touch": 0}
         self._connection_lost_reported = threading.Event()
         self._touch_health_lock = threading.Lock()
@@ -286,16 +283,24 @@ class _SubscriptionCollector:
 
     def start(self):
         if self._thread and self._thread.is_alive():
-            return True
+            return not self._stop.is_set()
+        self._started.clear()
         self._stop.clear()
         self._connection_failed_counts = {"motor": 0, "touch": 0}
         self._connection_lost_reported.clear()
         self._thread = threading.Thread(target=self._thread_main, daemon=True)
         self._thread.start()
-        return True
+        if not self._started.wait(timeout=2.0):
+            self._stop.set()
+            return False
+        return not self._stop.is_set()
 
     def _record_read_result(self, source, error=None):
         if self._connection_lost_reported.is_set():
+            return True
+        # A stream bound to an invalidated connection cannot resume on its own.
+        if error is not None and enum_name(getattr(error, "code", None)) == "InvalidState":
+            self._report_connection_lost()
             return True
         if error is None or not _is_connection_failed(error):
             self._connection_failed_counts[source] = 0
@@ -305,13 +310,17 @@ class _SubscriptionCollector:
         failure_count = self._connection_failed_counts[source]
         if failure_count < CONNECTION_FAILED_THRESHOLD:
             return False
-        self._connection_lost_reported.set()
-        self._stop.set()
         logger.warning(
             "[SharedData] Connection lost after %s consecutive %s read failures",
             failure_count,
             source,
         )
+        self._report_connection_lost()
+        return True
+
+    def _report_connection_lost(self):
+        self._connection_lost_reported.set()
+        self._stop.set()
         if self.connection_lost_callback is not None:
             try:
                 self.connection_lost_callback()
@@ -320,7 +329,6 @@ class _SubscriptionCollector:
                     "[SharedData] Failed to notify connection loss: %s",
                     callback_error,
                 )
-        return True
 
     def _record_touch_health(self, success):
         with self._touch_health_lock:
@@ -348,16 +356,16 @@ class _SubscriptionCollector:
 
     def update_motor_frequency(self, frequency):
         self.motor_frequency = frequency
-        self._restart()
+        return self._restart()
 
     def update_touch_frequency(self, frequency):
         self.touch_frequency = frequency
-        self._restart()
+        return self._restart()
 
     def update_frequencies(self, motor_frequency, touch_frequency):
         self.motor_frequency = motor_frequency
         self.touch_frequency = touch_frequency
-        self._restart()
+        return self._restart()
 
     def _restart(self):
         if self._thread is None:
@@ -376,6 +384,8 @@ class _SubscriptionCollector:
             if not self._stop.is_set():
                 logger.warning("[SharedDataManager] Subscription collector failed: %s", error)
         finally:
+            self._stop.set()
+            self._started.set()
             loop.close()
             asyncio.set_event_loop(None)
 
@@ -383,11 +393,21 @@ class _SubscriptionCollector:
         motor_subscription = None
         if self.motor_frequency > 0 and self.motor_buffer is not None:
             motor_period = 1.0 / max(float(self.motor_frequency), 1.0)
-            motor_subscription = self.device.hand.state.subscribe(period=motor_period)
+            state = self.device.hand.state
+            if hasattr(state, "start_stream"):
+                motor_subscription = state.start_stream(period=motor_period)
+            else:
+                motor_subscription = state.subscribe(period=motor_period)
         touch_subscription = None
         if self.touch_frequency > 0 and self.touch_buffer is not None:
             touch_period = 1.0 / max(float(self.touch_frequency), 1.0)
-            touch_subscription = self.device.subscribe_touch(period=touch_period)
+            try:
+                touch_subscription = self.device.subscribe_touch(period=touch_period)
+            except (Exception, asyncio.CancelledError):
+                if motor_subscription is not None:
+                    motor_subscription.close()
+                raise
+        self._started.set()
 
         async def collect_motor():
             error_logger = RepeatedErrorLogger("collect_motor")
@@ -439,12 +459,18 @@ class _SubscriptionCollector:
             tasks.append(asyncio.create_task(collect_touch()))
         try:
             while not self._stop.is_set():
+                if any(task.done() for task in tasks):
+                    logger.warning("[SharedData] Subscription reader exited unexpectedly")
+                    self._report_connection_lost()
+                    break
                 await asyncio.sleep(0.02)
         finally:
-            if motor_subscription is not None:
-                motor_subscription.close()
-            if touch_subscription is not None:
-                touch_subscription.close()
+            for subscription in (motor_subscription, touch_subscription):
+                if subscription is not None:
+                    try:
+                        subscription.close()
+                    except Exception as error:
+                        logger.warning("Failed to close subscription: %s", error)
             if tasks:
                 _, pending = await asyncio.wait(
                     tasks,
@@ -459,6 +485,7 @@ class SharedDataManager(QObject):
     revo3_motor_updated = Signal(object)
     touch_updated = Signal(object)
     connection_lost = Signal()
+    _collector_failed = Signal(object, object)
     slave_id_updated = Signal(int)
     fps_updated = Signal(float, float, float)
     touch_latency_timer_hint = Signal(float, float, str)
@@ -492,19 +519,16 @@ class SharedDataManager(QObject):
         self._latency_hint_enabled = False
         self._latency_hint_emitted = False
         self._latency_hint_port = ""
-        self._collector_config_lock = threading.Lock()
-        self._collector_config_pending = None
-        self._collector_config_worker_running = False
-        self._collector_config_seq = 0
-        self._collector_config_blocked_collector = None
-        self._collector_lifecycle_lock = threading.Lock()
-        self._collector_lifecycle_seq = 0
-        self._collector_lifecycle_blocked_keys = set()
+        self._collector_session = object()
+        self._collector_lock = threading.Lock()
+        self._collector_calls = deque()
+        self._collector_worker_running = False
         self._update_timer = QTimer()
         self._update_timer.timeout.connect(self._emit_updates)
         self._update_timer.setInterval(UI_DISPATCH_INTERVAL_MS)
         if hasattr(self._update_timer, "setTimerType"):
             self._update_timer.setTimerType(Qt.PreciseTimer)
+        self._collector_failed.connect(self._on_collector_failed)
         self._update_timer_start_requested.connect(self._start_update_timer)
         self._update_timer_stop_requested.connect(self._stop_update_timer)
 
@@ -525,7 +549,7 @@ class SharedDataManager(QObject):
         return getattr(self._device_info, "model", None) if self._device_info else None
 
     def set_device(self, device, slave_id: int, device_info):
-        if self.is_running:
+        if self.is_running or self.data_collector is not None:
             self.stop()
         self.configure_serial_latency_hint(None, None)
         self._device = device
@@ -576,12 +600,18 @@ class SharedDataManager(QObject):
         if was_running:
             self.start()
 
+    def _on_collector_failed(self, collector, session):
+        if session is self._collector_session and collector is self.data_collector and self.is_running:
+            self.is_running = False
+            self._request_update_timer_stop()
+            self.connection_lost.emit()
+
     def _start_update_timer(self):
-        if not self._update_timer.isActive():
+        if self.is_running and not self._update_timer.isActive():
             self._update_timer.start()
 
     def _stop_update_timer(self):
-        if self._update_timer.isActive():
+        if not self.is_running and self._update_timer.isActive():
             self._update_timer.stop()
 
     def _request_update_timer_start(self):
@@ -592,6 +622,11 @@ class SharedDataManager(QObject):
 
     def _effective_touch_frequency(self, requested_frequency):
         frequency = max(0, int(requested_frequency or 0))
+        if self._device is not None and not getattr(self._device, "is_mock", False):
+            touch = getattr(getattr(self._device, "hand", None), "touch", None)
+            if not getattr(self._device, "supports_touch", True) or getattr(touch, "layout", None) is None:
+                self._touch_auto_requested_max = 0
+                return 0
         is_force_torque_layout = self._is_force_torque_layout()
         if not is_force_torque_layout:
             self._touch_auto_requested_max = 0
@@ -629,7 +664,7 @@ class SharedDataManager(QObject):
         modules = list(getattr(layout, "modules", []) or [])
         layout_ids = [str(getattr(module, "layout_id", "")) for module in modules]
         signal_names = {
-            getattr(signal, "name", str(signal)).split(".")[-1]
+            enum_name(signal)
             for module in modules
             for signal in list(getattr(module, "signals", []) or [])
         }
@@ -737,12 +772,12 @@ class SharedDataManager(QObject):
     def start(self, motor_freq=DEFAULT_MOTOR_FREQ, touch_freq=DEFAULT_TOUCH_FREQ):
         if not self._device:
             return False
+        if self.data_collector is not None:
+            self.update_frequencies(motor_freq, touch_freq)
+            return self.is_running or self.resume_collector()
         touch_freq = self._effective_touch_frequency(touch_freq)
         self.motor_frequency = motor_freq
         self.touch_frequency = touch_freq
-        if self.is_running:
-            self.update_frequencies(motor_freq, touch_freq)
-            return True
         if getattr(self._device, "is_mock", False):
             self.is_running = True
             self._request_update_timer_start()
@@ -750,61 +785,14 @@ class SharedDataManager(QObject):
         if not sdk:
             return False
         try:
-            touch_layout = getattr(
-                getattr(getattr(self._device, "hand", None), "touch", None),
-                "layout",
-                None,
-            )
-            is_touch_device = (
-                bool(getattr(self._device, "supports_touch", False))
-                and touch_layout is not None
-            )
-            if not is_touch_device:
-                touch_freq = 0
-
-            collector = None
-
-            def _notify_connection_lost():
-                if self.data_collector is collector:
-                    self.connection_lost.emit()
-
             self.data_collector = _SubscriptionCollector(
                 self._device,
                 self.revo3_motor_buffer,
                 self.revo3_touch_buffer,
                 motor_freq,
                 touch_freq,
-                connection_lost_callback=_notify_connection_lost,
             )
-            collector = self.data_collector
-            self.is_running = True
-            self._request_update_timer_start()
-
-            def _on_start_done(ok):
-                if not ok and self.data_collector is collector:
-                    logger.warning("[SharedDataManager] DataCollector start returned false")
-                    self.is_running = False
-                    self._request_update_timer_stop()
-
-            def _start_collector():
-                if self.data_collector is not collector:
-                    return False
-                ok = collector.start()
-                if self.data_collector is not collector:
-                    try:
-                        collector.stop()
-                    except Exception:
-                        pass
-                    return False
-                return ok
-
-            self._run_collector_lifecycle_call(
-                "collector.start",
-                collector,
-                _start_collector,
-                on_done=_on_start_done,
-            )
-            return True
+            return self.resume_collector()
         except Exception as e:
             print(f"[SharedDataManager] Failed to start DataCollector: {e}")
             return False
@@ -816,194 +804,69 @@ class SharedDataManager(QObject):
             touch_freq = self._effective_touch_frequency(touch_freq)
             self.touch_frequency = touch_freq
         collector = self.data_collector
-        if collector:
+        if collector and self.is_running:
             self._run_collector_config_update(collector, motor_freq, touch_freq)
 
     def _run_collector_config_update(self, collector, motor_freq=None, touch_freq=None):
         target_motor_freq = self.motor_frequency if motor_freq is None else motor_freq
         target_touch_freq = self.touch_frequency if touch_freq is None else touch_freq
-        with self._collector_config_lock:
-            if self._collector_config_blocked_collector is collector:
-                logger.warning(
-                    "[SharedDataManager] Merging collector frequency update because a previous "
-                    "update call is still blocked (motor=%s, touch=%s)",
-                    target_motor_freq,
-                    target_touch_freq,
+
+        def update():
+            return collector.update_frequencies(target_motor_freq, target_touch_freq)
+
+        self._queue_collector_call("update", collector, update)
+
+    def _queue_collector_call(self, label, collector, call):
+        # Serialize starts, stops and frequency restarts without blocking Qt.
+        with self._collector_lock:
+            if label == "stop":
+                # A pause supersedes every pending restart of this collector.
+                self._collector_session = object()
+                self._collector_calls = deque(
+                    entry for entry in self._collector_calls if entry[1] is not collector
                 )
-            self._collector_config_seq += 1
-            self._collector_config_pending = (
-                self._collector_config_seq,
-                collector,
-                target_motor_freq,
-                target_touch_freq,
-            )
-            if self._collector_config_worker_running:
+            elif label == "update" and self._collector_calls:
+                previous_label, previous_collector, _, _ = self._collector_calls[-1]
+                if previous_label == label and previous_collector is collector:
+                    self._collector_calls.pop()
+            self._collector_calls.append((label, collector, self._collector_session, call))
+            if self._collector_worker_running:
                 return
-            self._collector_config_worker_running = True
+            self._collector_worker_running = True
+        threading.Thread(target=self._drain_collector_calls, daemon=True).start()
 
-        def _worker():
-            while True:
-                with self._collector_config_lock:
-                    pending = self._collector_config_pending
-                    self._collector_config_pending = None
-                    if pending is None:
-                        self._collector_config_worker_running = False
-                        return
-                seq, pending_collector, pending_motor_freq, pending_touch_freq = pending
-                if pending_collector is not self.data_collector:
-                    continue
-                completed = self._call_collector_config_update(
-                    seq,
-                    pending_collector,
-                    pending_motor_freq,
-                    pending_touch_freq,
-                )
-                if not completed:
-                    logger.warning(
-                        "[SharedDataManager] Collector frequency update #%s completed after a stuck period; "
-                        "continuing with latest pending target if any",
-                        seq,
-                    )
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    def _call_collector_config_update(self, seq, collector, motor_freq=None, touch_freq=None):
-        done = threading.Event()
-        result = {"error": None}
-        started_at = time.monotonic()
-
-        def _call():
+    def _drain_collector_calls(self):
+        while True:
+            with self._collector_lock:
+                if not self._collector_calls:
+                    self._collector_worker_running = False
+                    return
+                label, collector, session, call = self._collector_calls.popleft()
+            if label != "stop" and (collector is not self.data_collector or session is not self._collector_session):
+                continue
+            done = threading.Event()
+            threading.Thread(
+                target=self._monitor_collector_call, args=(label, done), daemon=True
+            ).start()
             try:
-                collector.update_frequencies(motor_freq, touch_freq)
-            except Exception as e:
-                result["error"] = e
+                ok = call()
+            except Exception as error:
+                logger.warning("[SharedDataManager] Collector %s failed: %s", label, error)
+                ok = False
             finally:
-                elapsed_ms = int((time.monotonic() - started_at) * 1000)
-                if result["error"] is not None:
-                    logger.warning(
-                        "[SharedDataManager] Collector frequency update #%s failed after %sms: %s",
-                        seq,
-                        elapsed_ms,
-                        result["error"],
-                    )
-                elif elapsed_ms >= int(COLLECTOR_CONFIG_WARN_AFTER_S * 1000):
-                    logger.warning(
-                        "[SharedDataManager] Collector frequency update #%s completed slowly in %sms",
-                        seq,
-                        elapsed_ms,
-                    )
                 done.set()
+            if ok is False and label != "stop" and collector is self.data_collector and self.is_running:
+                logger.warning("[SharedDataManager] Collector %s failed", label)
+                self._collector_failed.emit(collector, session)
 
-        threading.Thread(target=_call, daemon=True).start()
-        if not done.wait(COLLECTOR_CONFIG_WARN_AFTER_S):
-            logger.warning(
-                "[SharedDataManager] Collector frequency update #%s is still running after %sms "
-                "(motor=%s, touch=%s); GUI will not wait",
-                seq,
-                int(COLLECTOR_CONFIG_WARN_AFTER_S * 1000),
-                motor_freq,
-                touch_freq,
-            )
-            with self._collector_config_lock:
-                if collector is self.data_collector:
-                    self._collector_config_blocked_collector = collector
-
-            def _monitor_stuck_call():
-                while not done.wait(COLLECTOR_CONFIG_REPEAT_WARN_AFTER_S):
-                    elapsed_ms = int((time.monotonic() - started_at) * 1000)
-                    with self._collector_config_lock:
-                        pending = self._collector_config_pending
-                    pending_text = ""
-                    if pending is not None:
-                        _, pending_collector, pending_motor_freq, pending_touch_freq = pending
-                        if pending_collector is collector:
-                            pending_text = f", merged_target=({pending_motor_freq}Hz, {pending_touch_freq}Hz)"
-                    logger.warning(
-                        "[SharedDataManager] Collector frequency update #%s still has not returned after %sms%s",
-                        seq,
-                        elapsed_ms,
-                        pending_text,
-                    )
-                with self._collector_config_lock:
-                    if self._collector_config_blocked_collector is collector:
-                        self._collector_config_blocked_collector = None
-
-            threading.Thread(target=_monitor_stuck_call, daemon=True).start()
-            done.wait()
-            return False
-        return True
-
-    def _run_collector_lifecycle_call(self, label, collector, call_fn, on_done=None):
-        if not collector:
-            return
-        key = (id(collector), label)
-        with self._collector_lifecycle_lock:
-            if key in self._collector_lifecycle_blocked_keys:
-                logger.warning(
-                    "[SharedDataManager] Skipping %s because a previous call is still blocked",
-                    label,
-                )
-                return
-            self._collector_lifecycle_blocked_keys.add(key)
-            self._collector_lifecycle_seq += 1
-            seq = self._collector_lifecycle_seq
-
-        done = threading.Event()
-        result = {"value": None, "error": None}
+    @staticmethod
+    def _monitor_collector_call(label, done):
         started_at = time.monotonic()
-
-        def _call():
-            try:
-                result["value"] = call_fn()
-            except Exception as e:
-                result["error"] = e
-            finally:
-                elapsed_ms = int((time.monotonic() - started_at) * 1000)
-                if result["error"] is not None:
-                    logger.warning(
-                        "[SharedDataManager] %s #%s failed after %sms: %s",
-                        label,
-                        seq,
-                        elapsed_ms,
-                        result["error"],
-                    )
-                elif elapsed_ms >= int(COLLECTOR_LIFECYCLE_WARN_AFTER_S * 1000):
-                    logger.warning(
-                        "[SharedDataManager] %s #%s completed slowly in %sms",
-                        label,
-                        seq,
-                        elapsed_ms,
-                    )
-                done.set()
-                if on_done is not None:
-                    try:
-                        on_done(result["value"] if result["error"] is None else False)
-                    except Exception as e:
-                        logger.warning("[SharedDataManager] %s completion hook failed: %s", label, e)
-                with self._collector_lifecycle_lock:
-                    self._collector_lifecycle_blocked_keys.discard(key)
-
-        threading.Thread(target=_call, daemon=True).start()
-
-        def _monitor_call():
-            if done.wait(COLLECTOR_LIFECYCLE_WARN_AFTER_S):
-                return
-            logger.warning(
-                "[SharedDataManager] %s #%s is still running after %sms; GUI will not wait",
-                label,
-                seq,
-                int(COLLECTOR_LIFECYCLE_WARN_AFTER_S * 1000),
-            )
-            while not done.wait(COLLECTOR_LIFECYCLE_REPEAT_WARN_AFTER_S):
-                elapsed_ms = int((time.monotonic() - started_at) * 1000)
-                logger.warning(
-                    "[SharedDataManager] %s #%s still has not returned after %sms",
-                    label,
-                    seq,
-                    elapsed_ms,
-                )
-
-        threading.Thread(target=_monitor_call, daemon=True).start()
+        delay = COLLECTOR_LIFECYCLE_WARN_AFTER_S
+        while not done.wait(delay):
+            elapsed_ms = int((time.monotonic() - started_at) * 1000)
+            logger.warning("[SharedDataManager] Collector %s pending for %sms", label, elapsed_ms)
+            delay = COLLECTOR_LIFECYCLE_REPEAT_WARN_AFTER_S
 
     def pause_collector(self):
         collector = self.data_collector
@@ -1011,7 +874,7 @@ class SharedDataManager(QObject):
             return False
         self.is_running = False
         self._request_update_timer_stop()
-        self._run_collector_lifecycle_call("collector.stop", collector, collector.stop)
+        self._queue_collector_call("stop", collector, collector.stop)
         return True
 
     def resume_collector(self):
@@ -1021,30 +884,22 @@ class SharedDataManager(QObject):
         self.is_running = True
         self._request_update_timer_start()
 
-        def _on_start_done(ok):
-            if not ok and self.data_collector is collector:
-                logger.warning("[SharedDataManager] DataCollector resume returned false")
-                self.is_running = False
-                self._request_update_timer_stop()
+        session = self._collector_session
+        target_motor = self.motor_frequency
+        target_touch = self.touch_frequency
 
-        def _start_collector():
-            if self.data_collector is not collector:
-                return False
-            ok = collector.start()
-            if self.data_collector is not collector:
-                try:
-                    collector.stop()
-                except Exception:
-                    pass
-                return False
-            return ok
+        def start():
+            collector.connection_lost_callback = lambda: self._collector_failed.emit(collector, session)
+            # Updates requested during a pause take effect only on resume.
+            if (
+                getattr(collector, "motor_frequency", target_motor) != target_motor
+                or getattr(collector, "touch_frequency", target_touch) != target_touch
+            ):
+                if collector.update_frequencies(target_motor, target_touch) is False:
+                    return False
+            return collector.start()
 
-        self._run_collector_lifecycle_call(
-            "collector.start",
-            collector,
-            _start_collector,
-            on_done=_on_start_done,
-        )
+        self._queue_collector_call("start", collector, start)
         return True
 
     def begin_control_priority(self, motor_freq=DRAG_MOTOR_FREQ):
@@ -1052,20 +907,7 @@ class SharedDataManager(QObject):
             self._saved_frequencies = (self.motor_frequency, self.touch_frequency)
             self.motor_frequency = motor_freq
             self.touch_frequency = 0
-            collector = self.data_collector
-            if collector:
-                started_at = time.monotonic()
-                self.is_running = False
-                self._request_update_timer_stop()
-                collector.motor_frequency = motor_freq
-                collector.touch_frequency = 0
-                collector.stop()
-                elapsed_ms = int((time.monotonic() - started_at) * 1000)
-                if elapsed_ms >= int(COLLECTOR_LIFECYCLE_WARN_AFTER_S * 1000):
-                    logger.warning(
-                        "[SharedDataManager] collector.stop for control priority completed slowly in %sms",
-                        elapsed_ms,
-                    )
+            self.pause_collector()
         self._control_priority_depth += 1
 
     def end_control_priority(self):
@@ -1077,18 +919,19 @@ class SharedDataManager(QObject):
             self._saved_frequencies = None
             self.motor_frequency = motor_freq
             self.touch_frequency = touch_freq
-            collector = self.data_collector
-            if collector:
-                collector.update_frequencies(motor_freq, touch_freq)
+            if self.data_collector:
                 self.resume_collector()
 
     def stop(self):
+        self.is_running = False
         self._request_update_timer_stop()
         collector = self.data_collector
         if collector:
-            self._run_collector_lifecycle_call("collector.stop", collector, collector.stop)
-        self.data_collector = None
-        self.is_running = False
+            self.data_collector = None
+            self._queue_collector_call("stop", collector, collector.stop)
+            # A final in-flight sample belongs to the retired collector.
+            self.revo3_motor_buffer = MockBuffer(MOTOR_BUFFER_SIZE)
+            self.revo3_touch_buffer = MockBuffer(TOUCH_BUFFER_SIZE)
         self._control_priority_depth = 0
         self._saved_frequencies = None
         if self.revo3_motor_buffer:
@@ -1144,13 +987,14 @@ class SharedDataManager(QObject):
     def _emit_updates(self):
         self._ui_fps_counter.tick()
         if getattr(self._device, "is_mock", False):
-            motor = self._device._status()
-            self.revo3_motor_buffer.push(motor)
-            motor, motor_sequence = self.revo3_motor_buffer.peek_latest_with_sequence()
-            self._latest_revo3_motor = motor
-            self._latest_revo3_motor_sequence = motor_sequence
-            self.revo3_motor_updated.emit(motor)
-            if self.revo3_touch_buffer:
+            if self.motor_frequency > 0:
+                motor = self._device._status()
+                self.revo3_motor_buffer.push(motor)
+                motor, motor_sequence = self.revo3_motor_buffer.peek_latest_with_sequence()
+                self._latest_revo3_motor = motor
+                self._latest_revo3_motor_sequence = motor_sequence
+                self.revo3_motor_updated.emit(motor)
+            if self.touch_frequency > 0 and self.revo3_touch_buffer and getattr(self._device, "supports_touch", False):
                 touch = self._device.touch_frame()
                 self.revo3_touch_buffer.push(touch)
                 touch, touch_sequence = self.revo3_touch_buffer.peek_latest_with_sequence()

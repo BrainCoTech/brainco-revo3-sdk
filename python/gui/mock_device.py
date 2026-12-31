@@ -9,15 +9,16 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from common_imports import sdk
+from .sdk_adapter import group_joints
 
 
 REVO3_ULTRA_JOINT_COUNT = 21
-# Runtime counts observed on the validated high_density_matrix_* fixture, not protocol capacities.
-HIGH_DENSITY_MATRIX_TOUCH_POINT_COUNTS = [53, 56, 22, 21, 27, 21, 27, 21, 27, 21, 27]
+# Runtime counts observed on the validated array_5000_* fixture, not protocol capacities.
+ARRAY_5000_TOUCH_POINT_COUNTS = [53, 56, 22, 21, 27, 21, 27, 21, 27, 21, 27]
 
 # MockDeviceInfo reports a right hand, so force-mode mock points use the
 # documented right-hand per-point ranges. The SDK exposes the values in mN.
-HIGH_DENSITY_MATRIX_FORCE_LIMITS_RAW = [
+ARRAY_5000_FORCE_LIMITS_RAW = [
     226, 63, 113, 236, 141, 236, 141, 236, 141, 236, 141,
 ]
 
@@ -85,16 +86,18 @@ class MockRevo3SystemStatus:
 
 class MockRevo3MotorStatusData:
     def __init__(self, positions=None, velocities=None, currents=None):
-        self.operating_states = [0] * REVO3_ULTRA_JOINT_COUNT
         self.positions = list(positions or [0.0] * REVO3_ULTRA_JOINT_COUNT)[:REVO3_ULTRA_JOINT_COUNT]
         self.velocities = list(velocities or [0.0] * REVO3_ULTRA_JOINT_COUNT)[:REVO3_ULTRA_JOINT_COUNT]
         self.currents = list(currents or [0.0] * REVO3_ULTRA_JOINT_COUNT)[:REVO3_ULTRA_JOINT_COUNT]
         self.positions_deg = self.positions
         self.velocities_rpm = self.velocities
         self.currents_ma = self.currents
-        self.fault_codes = [0] * REVO3_ULTRA_JOINT_COUNT
-        self.temperatures = [34.0] * REVO3_ULTRA_JOINT_COUNT
         self.speeds = self.velocities
+
+        count = len(self.positions)
+        self.operating_states = [0] * count
+        self.fault_codes = [0] * count
+        self.temperatures = [34.0] * count
 
 
 class MockRevo3TouchData:
@@ -103,14 +106,14 @@ class MockRevo3TouchData:
         tick: float = 0.0,
         read_mode: int = 0,
         is_mx: bool = False,
-        high_density_matrix_modes=None,
+        array_5000_modes=None,
         pressure_array_value_mode: int = 2,
         matrix_counts=None,
     ):
         module_sizes = matrix_counts
         if module_sizes is None:
-            module_sizes = HIGH_DENSITY_MATRIX_TOUCH_POINT_COUNTS if is_mx else [36, 31, 57, 21, 52, 21, 52, 21, 52, 21, 52]
-        high_density_matrix_modes = list(high_density_matrix_modes or [2] * 11)
+            module_sizes = ARRAY_5000_TOUCH_POINT_COUNTS if is_mx else [36, 31, 57, 21, 52, 21, 52, 21, 52, 21, 52]
+        array_5000_modes = list(array_5000_modes or [2] * 11)
 
         force_summary_val = int(
             _sdk_enum_member(
@@ -132,8 +135,8 @@ class MockRevo3TouchData:
             for module_index, size in enumerate(module_sizes):
                 # Calculate the limit from the module layout and data type.
                 if is_mx:
-                    is_force = high_density_matrix_modes[module_index] == 2
-                    limit_raw = HIGH_DENSITY_MATRIX_FORCE_LIMITS_RAW[module_index] * 10 if is_force else 255.0
+                    is_force = array_5000_modes[module_index] == 2
+                    limit_raw = ARRAY_5000_FORCE_LIMITS_RAW[module_index] * 10 if is_force else 255.0
                 else:
                     limit_raw = (
                         PRESSURE_ARRAY_FORCE_LIMIT_MN
@@ -142,7 +145,7 @@ class MockRevo3TouchData:
                     )
 
                 if is_mx:
-                    # high_density_matrix_* mode: fill every point reported by the public layout.
+                    # array_5000_* mode: fill every point reported by the public layout.
                     p_size = module_sizes[module_index]
                     active_part = []
                     for i in range(p_size):
@@ -179,7 +182,7 @@ class MockHand:
         if self.mock_type == "ut1":
             self.matrix_counts = [71 if profile == "ut1-451" else 36, 31, 57] + [21, 52] * 4
         elif self.mock_type == "ut2":
-            self.matrix_counts = HIGH_DENSITY_MATRIX_TOUCH_POINT_COUNTS.copy()
+            self.matrix_counts = ARRAY_5000_TOUCH_POINT_COUNTS.copy()
             if profile == "ut2":
                 self.matrix_counts[0] = 118
         elif self.mock_type in ("uv3", "uv4"):
@@ -191,18 +194,23 @@ class MockHand:
         }.get(self.mock_type, ())
         self.module_mask = sum(1 << i for i, n in enumerate(self.matrix_counts) if n or i in self.force_tip_ids)
         self.model = mock_model(self.mock_type)
+        layout_id, self.joint_count = {
+            "pb1": ("Revo3Pro16", 16), "pt1": ("Revo3Pro16", 16),
+            "db1": ("Revo3Basic13", 13), "dt1": ("Revo3Basic13", 13),
+        }.get(self.mock_type, ("Revo3Ultra21", REVO3_ULTRA_JOINT_COUNT))
+        self.joint_layout = SimpleNamespace(layout_id=layout_id, joint_count=self.joint_count)
         self.supports_touch = self.mock_type in {
             "ut1", "ut2", "uf1", "uf2", "uf3", "uv1", "uv2", "uv3", "uv4"
         }
-        self.has_high_density_matrix_touch = self.mock_type in {"ut2", "uv3", "uv4"}
+        self.has_array_5000_touch = self.mock_type in {"ut2", "uv3", "uv4"}
         self.is_fingertip_force_torque_touch = self.mock_type in {"uf1", "uf2", "uf3"}
         self.start_time = time.time()
-        self.positions = [0.0] * REVO3_ULTRA_JOINT_COUNT
-        self.velocities = [0.0] * REVO3_ULTRA_JOINT_COUNT
-        self.currents = [0.0] * REVO3_ULTRA_JOINT_COUNT
+        self.positions = [0.0] * self.joint_count
+        self.velocities = [0.0] * self.joint_count
+        self.currents = [0.0] * self.joint_count
         self.servo_drags = {}
         self.collision_config = None
-        self.collision_active = [False] * REVO3_ULTRA_JOINT_COUNT
+        self.collision_active = [False] * self.joint_count
         self.flags = {
             "auto_calibration": True,
             "touch_screen": self.supports_touch,
@@ -215,10 +223,11 @@ class MockHand:
             "touch_read_mode": 0,
             "touch_modules_enabled": self.module_mask,
         }
-        self.joint_protect_currents = [1200.0] * REVO3_ULTRA_JOINT_COUNT
-        self.max_continuous_current = 1000.0
-        self.joint_position_limits = [(0.0, 100.0)] * REVO3_ULTRA_JOINT_COUNT
-        self.joint_speed_limits = [(0.0, 360.0)] * REVO3_ULTRA_JOINT_COUNT
+        self.joint_protect_currents = [500.0] * self.joint_count
+        self.max_continuous_current = 500.0
+        self.joint_position_limits = [(0.0, 100.0)] * self.joint_count
+        if self.joint_count != REVO3_ULTRA_JOINT_COUNT:
+            self.supports_touch = False
 
     def _device_info(self):
         hand = getattr(_sdk_attr("HandSide", None), "Right", 1)
@@ -227,7 +236,7 @@ class MockHand:
             hand_side=hand,
             serial_number=(
                 f"BC{self.mock_type[:2].upper()}R{self.mock_type[2]}00000000000"
-                if self.has_high_density_matrix_touch
+                if self.has_array_5000_touch
                 else f"MOCK-{str(self.model).upper()}"
             ),
             firmware_version="mock-3.0.0",
@@ -241,7 +250,7 @@ class MockHand:
         velocities = [v + math.sin(t * 1.5 + i * 0.1) * 0.5 for i, v in enumerate(self.velocities)]
         currents = [c + 80.0 + 20.0 * math.sin(t + i * 0.33) for i, c in enumerate(self.currents)]
         status = MockRevo3MotorStatusData(positions, velocities, currents)
-        status.temperatures = [34.0 + 2.0 * math.sin(t * 0.2 + i) for i in range(REVO3_ULTRA_JOINT_COUNT)]
+        status.temperatures = [34.0 + 2.0 * math.sin(t * 0.2 + i) for i in range(self.joint_count)]
         return status
 
     async def get_device_info(self, _slave_id):
@@ -259,7 +268,7 @@ class MockHand:
                 self.modules = modules
 
         modules = []
-        family = "high_density_matrix" if self.has_high_density_matrix_touch else "pressure_array"
+        family = "array_5000" if self.has_array_5000_touch else "array_4000"
         for i, count in enumerate(self.matrix_counts):
             if i in self.force_tip_ids:
                 points = 48 if self.mock_type == "uf3" else 0
@@ -268,7 +277,7 @@ class MockHand:
             elif count:
                 if i == 0:
                     region = "palm"
-                elif i <= 2 and not self.has_high_density_matrix_touch:
+                elif i <= 2 and not self.has_array_5000_touch:
                     region = "thumb_tip" if i == 1 else "thumb_pad"
                 else:
                     region = "fingertip" if i % 2 else "finger_pad"
@@ -282,19 +291,19 @@ class MockHand:
         return "mock-hw-1.0"
 
     async def get_motor_online_mask(self, _slave_id):
-        return (1 << REVO3_ULTRA_JOINT_COUNT) - 1
+        return (1 << self.joint_count) - 1
 
     async def get_all_motor_module_temperatures(self, _slave_id):
         return self._status().temperatures
 
     async def get_all_joint_fault_codes(self, _slave_id):
-        return [0] * REVO3_ULTRA_JOINT_COUNT
+        return [0] * self.joint_count
 
     async def get_all_motor_sns(self, _slave_id):
-        return [f"MOCK-M{i:02d}" for i in range(REVO3_ULTRA_JOINT_COUNT)]
+        return [f"MOCK-M{i:02d}" for i in range(self.joint_count)]
 
     async def get_motor_fw_versions(self, _slave_id):
-        return ["mock-1.0"] * REVO3_ULTRA_JOINT_COUNT
+        return ["mock-1.0"] * self.joint_count
 
     async def get_system_status(self, _slave_id):
         return MockRevo3SystemStatus(time.time() - self.start_time)
@@ -309,19 +318,27 @@ class MockHand:
         return list(self.joint_protect_currents)
 
     async def set_joint_protect_current(self, _slave_id, motor_id, value):
+        if not (101 <= value <= 600 and float(value).is_integer()):
+            raise ValueError("Expected whole mA from 101 to 600")
         self.joint_protect_currents[int(motor_id)] = value
+        if int(motor_id) in (self.joint_count - 2, self.joint_count - 1):
+            self.joint_protect_currents[-2:] = [value, value]
 
     async def get_all_joint_position_limits(self, _slave_id):
         return list(self.joint_position_limits)
 
-    async def get_all_joint_speed_limits(self, _slave_id):
-        return list(self.joint_speed_limits)
-
-    async def set_joint_speed_limits(self, _slave_id, motor_id, min_value, max_value):
-        self.joint_speed_limits[int(motor_id)] = (min_value, max_value)
-
     async def set_joint_position(self, _slave_id, motor_id, value):
         self.positions[int(motor_id)] = float(value)
+
+    async def finger_control(self, slave_id, finger, mode, values):
+        if mode != 0:
+            raise ValueError("Expected position control")
+        await self.move_finger_with_gains(slave_id, finger, values)
+
+    async def thumb_control(self, slave_id, mode, values):
+        if mode != 0:
+            raise ValueError("Expected position control")
+        await self.move_finger_with_gains(slave_id, None, values)
 
     async def set_all_motor_positions(self, _slave_id, values):
         self.positions = self._pad(values)
@@ -391,11 +408,11 @@ class MockHand:
     def is_collision_active(self, _slave_id, joint_id):
         return self.collision_active[int(joint_id)]
 
-    def get_all_collision_active(self, _slave_id):
+    def get_all_collision_active(self, _slave_id=None):
         return list(self.collision_active)
 
     def reset_collision_state(self, _slave_id):
-        self.collision_active = [False] * REVO3_ULTRA_JOINT_COUNT
+        self.collision_active = [False] * self.joint_count
         return True
 
     async def get_config_snapshot(self, _slave_id=None):
@@ -407,12 +424,14 @@ class MockHand:
         config.touch_screen_enabled = self.flags["touch_screen"]
         config.buzzer_enabled = self.flags["buzzer"]
         config.vibration_enabled = self.flags["vibration"]
+        config.teaching_mode_available = True
         config.teaching_mode_enabled = self.flags["teaching_mode"]
         config.software_stop_enabled = self.flags["software_e_stop"]
         config.use_broadcast_id = self.flags["use_broadcast_id"]
         config.auto_clear_motor_faults_enabled = self.flags[
             "auto_clear_motor_faults"
         ]
+        config.speed_limits_available = False
         config.joint_protect_current_ma = list(self.joint_protect_currents)
         config.joint_min_position_deg = [
             limits[0] for limits in self.joint_position_limits
@@ -420,12 +439,8 @@ class MockHand:
         config.joint_max_position_deg = [
             limits[1] for limits in self.joint_position_limits
         ]
-        config.joint_min_speed_rpm = [
-            limits[0] for limits in self.joint_speed_limits
-        ]
-        config.joint_max_speed_rpm = [
-            limits[1] for limits in self.joint_speed_limits
-        ]
+        config.joint_min_speed_rpm = []
+        config.joint_max_speed_rpm = []
         return config
 
     async def move_joint_with_gains(self, slave_id, motor_id, position, *_args):
@@ -442,6 +457,16 @@ class MockHand:
 
     async def move_hand_with_gains(self, slave_id, positions, *_args):
         await self.set_all_motor_positions(slave_id, positions)
+
+    async def move_finger_with_gains(self, slave_id, finger, positions, *_args):
+        joints = group_joints(self.joint_count, finger)
+        if len(positions) != len(joints):
+            raise ValueError("Targets must match the selected joint group")
+        for joint, position in zip(joints, positions):
+            await self.set_joint_position(slave_id, joint, position)
+
+    async def move_finger_with_speed_and_gains(self, slave_id, finger, positions, *_args):
+        await self.move_finger_with_gains(slave_id, finger, positions)
 
     async def move_hand_with_gains_wait(self, slave_id, positions, *_args):
         await self.set_all_motor_positions(slave_id, positions)
@@ -509,16 +534,21 @@ class MockHand:
     async def set_auto_clear_motor_faults(self, _slave_id, enabled):
         self.flags["auto_clear_motor_faults"] = bool(enabled)
 
-    async def set_max_continuous_current(self, _slave_id, value):
+    async def set_all_joint_protect_current(self, _slave_id, value):
+        if not (101 <= value <= 600 and float(value).is_integer()):
+            raise ValueError("Expected whole mA from 101 to 600")
         self.max_continuous_current = float(value)
+        self.joint_protect_currents = [float(value)] * self.joint_count
 
     async def get_all_touch_data(self, _slave_id):
         return self.touch_frame()
 
     def touch_frame(self):
+        from .sdk_adapter import REGION_OFFSETS
+
         read_mode = self.flags.get("touch_read_mode", 0)
         global_mode = self.flags.get("touch_value_mode", 2)
-        high_density_matrix_modes = [
+        array_5000_modes = [
             self.flags.get(f"touch_value_mode_{module_id}", global_mode)
             for module_id in range(11)
         ]
@@ -526,13 +556,21 @@ class MockHand:
         frame = MockRevo3TouchData(
             tick,
             read_mode=read_mode,
-            is_mx=self.has_high_density_matrix_touch,
-            high_density_matrix_modes=high_density_matrix_modes,
+            is_mx=self.has_array_5000_touch,
+            array_5000_modes=array_5000_modes,
             pressure_array_value_mode=global_mode,
             matrix_counts=self.matrix_counts,
         )
         frame.force_torque_modules = []
+        enabled = self.flags["touch_modules_enabled"]
+        for mid in range(11):
+            if not enabled & (1 << mid):
+                frame.modules[mid] = []
+                start, end = REGION_OFFSETS[mid:mid + 2]
+                frame.summary_values[start:end] = [None] * (end - start)
         for finger, module_id in enumerate(self.force_tip_ids):
+            if not enabled & (1 << module_id):
+                continue
             phase = tick + finger
             fx, fy, fz = 80 * math.sin(phase), 80 * math.cos(phase), 250 + 100 * math.sin(phase)
             points = [int(128 + 100 * math.sin(phase + i)) for i in range(48)] if self.mock_type == "uf3" else []
@@ -543,12 +581,14 @@ class MockHand:
                 resultant_force_mn=math.hypot(fx, fy, fz), points=points,
             ))
         if self.mock_type == "uf1":
-            frame.summary_values = [m.resultant_force_mn for m in frame.force_torque_modules]
+            frame.summary_values = [None] * 5
+            for module in frame.force_torque_modules:
+                frame.summary_values[module.module_id] = module.resultant_force_mn
         elif self.mock_type in ("uv1", "uv2", "uf2", "uf3"):
             # Keep the summary indices aligned with the 42-region plots.
             for start in (1, 10, 18, 26, 34):
-                frame.summary_values[start:start + 3] = [0] * 3
-        elif not self.supports_touch or self.mock_type in ("uv3", "uv4"):
+                frame.summary_values[start:start + 3] = [None] * 3
+        elif not self.supports_touch or self.has_array_5000_touch:
             frame.summary_values = []
         return frame
 
@@ -591,10 +631,18 @@ class MockHand:
 
 
     async def get_touch_module_serial_numbers(self, _slave_id):
-        return [f"HD-MOCK-{i:02d}" for i in range(11)]
+        serials = [""] * 11
+        if self.has_array_5000_touch:
+            serials = [f"HD-MOCK-{i:02d}" for i in range(11)]
+        if self.mock_type in ("uv1", "uv2", "uv3", "uv4", "uv5", "uv6"):
+            serials[1::2] = [f"VT-MOCK-{i:02d}" for i in range(5)]
+        return serials
 
-    async def get_touch_module_serial_number(self, _slave_id, module_id):
-        return f"HD-MOCK-{int(module_id):02d}"
+    async def get_touch_module_serial_number(self, slave_id, module_id):
+        if isinstance(module_id, bool) or not isinstance(module_id, int) or not 0 <= module_id < 11:
+            raise ValueError("Touch module ID must be an integer in 0..10")
+        serials = await self.get_touch_module_serial_numbers(slave_id)
+        return serials[module_id]
 
     async def restart_touch_modules(self, _slave_id):
         return True
@@ -612,10 +660,12 @@ class MockHand:
 
     async def set_touch_value_mode(self, _slave_id, mode):
         self.flags["touch_value_mode"] = int(mode)
+        for mid in range(11):
+            self.flags.pop(f"touch_value_mode_{mid}", None)
         return True
 
     async def get_touch_module_value_mode(self, _slave_id, module_id):
-        value = self.flags.get(f"touch_value_mode_{int(module_id)}", 2)
+        value = self.flags.get(f"touch_value_mode_{int(module_id)}", self.flags.get("touch_value_mode", 2))
         return value
 
     async def set_touch_module_value_mode(self, _slave_id, module_id, mode):
@@ -669,6 +719,6 @@ class MockHand:
         return sdk.ProtocolType.Modbus
 
     def _pad(self, values):
-        padded = list(values or [])[:REVO3_ULTRA_JOINT_COUNT]
-        padded.extend([0.0] * (REVO3_ULTRA_JOINT_COUNT - len(padded)))
+        padded = list(values or [])[:self.joint_count]
+        padded.extend([0.0] * (self.joint_count - len(padded)))
         return [float(v) for v in padded]

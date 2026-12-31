@@ -1,7 +1,11 @@
-"""Preview or run the Revo3 finger demo using the 2.x object API."""
-
-from demo_motion import main
-
+"""Compatibility entry point. Use finger_gesture_demo.py for new integrations."""
 
 if __name__ == "__main__":
-    raise SystemExit(main("finger"))
+    import runpy
+    from pathlib import Path
+
+    runpy.run_path(str(Path(__file__).with_name("finger_gesture_demo.py")), run_name="__main__")
+elif __package__:
+    from .finger_gesture_demo import *
+else:
+    from finger_gesture_demo import *

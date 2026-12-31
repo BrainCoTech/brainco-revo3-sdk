@@ -12,8 +12,10 @@ async def run(args):
     try:
         hand = await manager.connect_auto(port=args.port)
         layout = hand.joint_layout
-        if layout is None or layout.joint_count != 21:
-            raise RuntimeError("This example requires a 21-joint hand")
+        if layout is None:
+            raise RuntimeError("Joint layout is unavailable")
+        if not 0 <= args.joint_index < layout.joint_count:
+            raise RuntimeError(f"joint index must be in [0, {layout.joint_count - 1}]")
         state = await hand.state.snapshot()
         positions = list(state.positions_deg)
         print(f"Current positions (deg): {positions}")
@@ -31,10 +33,12 @@ async def run(args):
         if args.scope == "joint":
             positions = [positions[args.joint_index]]
         elif args.scope == "finger":
-            start = (4 - args.finger_index) * 4
-            positions = positions[start:start + 4]
+            stride = {13: 2, 16: 3, 21: 4}[layout.joint_count]
+            start = (4 - args.finger_index) * stride
+            width = 3 if layout.joint_count == 13 and args.finger_index == 1 else stride
+            positions = positions[start:start + width]
         elif args.scope == "thumb":
-            positions = positions[16:21]
+            positions = positions[{13: 9, 16: 12, 21: 16}[layout.joint_count]:]
         count = len(positions)
         zeros = [0.0] * count
         if args.scope == "hand":
@@ -74,11 +78,11 @@ async def run(args):
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     parser.add_argument("--port", help="Serial or CAN adapter port")
     parser.add_argument("--mode", choices=("position", "current", "mit"), default="position")
     parser.add_argument("--scope", choices=("hand", "joint", "finger", "thumb"), default="hand")
-    parser.add_argument("--joint-index", type=int, choices=range(21), default=0)
+    parser.add_argument("--joint-index", type=int, default=0)
     parser.add_argument("--finger-index", type=int, choices=range(1, 5), default=1,
                         help="1=Index, 2=Middle, 3=Ring, 4=Pinky; use thumb scope for thumb")
     parser.add_argument("--run", action="store_true",

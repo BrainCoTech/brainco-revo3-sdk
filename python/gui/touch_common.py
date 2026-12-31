@@ -1,7 +1,7 @@
 """Touch Sensor Shared Components
 
 Common chart widgets, constants, and utilities used across all touch sensor panels:
-- UT1 array panels
+- array_4000_* 4000-series array panels
 - fingertip_force_torque_* fingertip force/torque panels
 - TouchPanelRevo3 (Revo3 Tactile Arrays)
 """
@@ -132,7 +132,7 @@ class SummaryChart(QWidget):
     def add_data(self, values: list):
         """Add data for all sensors"""
         for i, val in enumerate(values[:self.sensor_count]):
-            self.data[i].append(val)
+            self.data[i].append(float("nan") if val is None else val)
             if len(self.data[i]) > self.max_points:
                 self.data[i].pop(0)
         self._update_curves()
@@ -144,7 +144,7 @@ class SummaryChart(QWidget):
         for i, curve in enumerate(self.curves):
             if self.data[i] and curve.isVisible():
                 curve.setData(self.data[i])
-                all_vals.extend(self.data[i][-50:])
+                all_vals.extend(value for value in self.data[i][-50:] if math.isfinite(value))
         now = time.monotonic()
         if (
             all_vals
@@ -162,7 +162,8 @@ class SummaryChart(QWidget):
 
     def clear(self):
         self.data = [[] for _ in range(self.sensor_count)]
-        self._update_curves()
+        for curve in self.curves:
+            curve.clear()
 
     def set_y_axis(self, y_range: tuple, y_label: str):
         self.y_range = y_range
@@ -207,16 +208,18 @@ class HeatmapChart(QWidget):
         self._last_text_update = 0.0
         self._setup_ui()
 
-    def _cell_text(self, i, value):
-        if self.zero_based_grid:
-            return f"#{i}  {value}"
-        return f"#{i + 1}  {value}" if self.coord_map is None else value
-
     def _get_coords(self, i: int):
         """Get (row, col) for point index i, using coord_map if available"""
         if self.coord_map and i < len(self.coord_map):
             return self.coord_map[i]
         return divmod(i, self.cols)
+
+    def _cell_text(self, point_index: int, value: str) -> str:
+        if self.zero_based_grid:
+            return f"#{point_index}  {value}"
+        if self.coord_map is None:
+            return f"#{point_index + 1}  {value}"
+        return value
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -259,12 +262,11 @@ class HeatmapChart(QWidget):
             notice.setWordWrap(True)
             layout.addWidget(notice)
         elif self.point_count and self.coord_map is None:
-            notice = QLabel(
-                "按通道顺序显示，网格位置不代表实际触点位置 / "
-                "The grid shows channel order only. Physical positions may differ."
+            channel_order_label = QLabel(
+                "按通道顺序显示，格子不代表实际位置 / Channel order, not physical positions"
             )
-            notice.setWordWrap(True)
-            layout.addWidget(notice)
+            channel_order_label.setWordWrap(True)
+            layout.addWidget(channel_order_label)
 
         # -- Body: heatmap --
         if HAS_PYQTGRAPH and pg is not None:
@@ -321,9 +323,10 @@ class HeatmapChart(QWidget):
             for i in range(self.point_count):
                 r_idx, c_idx = self._get_coords(i)
                 if r_idx < self.rows and c_idx < self.cols:
-                    initial_text = self._cell_text(i, "–") if self.zero_based_grid or self.coord_map is None else str(i + 1)
+                    initial_text = self._cell_text(i, "–") if self.coord_map is None or self.zero_based_grid else str(i + 1)
                     txt = pg.TextItem(initial_text, color='w', anchor=(0.5, 0.5))
-                    txt.setFont(pg.QtGui.QFont('Courier New', 9 if self.zero_based_grid or self.coord_map is None else 13, pg.QtGui.QFont.Bold))
+                    font_size = 9 if self.coord_map is None or self.zero_based_grid else 13
+                    txt.setFont(pg.QtGui.QFont('Courier New', font_size, pg.QtGui.QFont.Bold))
                     txt.setPos(c_idx + 0.5, r_idx + 0.5)
                     self.plot_widget.addItem(txt)
                     self.text_items.append(txt)
@@ -414,6 +417,10 @@ class HeatmapChart(QWidget):
         self.current_stats_max_limit = stats_max_limit
         self._update_colorbar_unit()
         if not is_enabled:
+            self.current_values = [0] * self.point_count
+            self._last_text_update = 0.0
+            if self.stats_label.text() == "Disabled":
+                return
             if HAS_PYQTGRAPH:
                 self.img_item.setLookupTable(self.disabled_lut)
                 self._data_2d.fill(0.0)
@@ -463,9 +470,10 @@ class HeatmapChart(QWidget):
                         continue
                     self._last_text_values[i] = display_value
                     if isinstance(val, (int, float)) and abs(val - round(val)) < 0.05:
-                        txt.setText(self._cell_text(i, str(int(round(val)))))
+                        value_text = str(int(round(val)))
                     else:
-                        txt.setText(self._cell_text(i, f"{val:.1f}"))
+                        value_text = f"{val:.1f}"
+                    txt.setText(self._cell_text(i, value_text))
                     if val > max_limit * 0.5:
                         txt.setColor('k')
                     else:
@@ -478,6 +486,7 @@ class HeatmapChart(QWidget):
         self.current_values = list(values[:n]) + [0] * max(0, self.point_count - n)
 
     def clear(self):
+        self._last_text_update = 0.0
         self.current_values = [0] * self.point_count
         self._last_text_values = [None] * self.point_count
         for i in range(self.point_count):
@@ -485,9 +494,8 @@ class HeatmapChart(QWidget):
             if r_idx < self.rows and c_idx < self.cols:
                 self._data_2d[r_idx, c_idx] = 0.0
         if HAS_PYQTGRAPH:
-            if self.zero_based_grid or self.coord_map is None:
-                for i, txt in enumerate(self.text_items):
-                    txt.setText(self._cell_text(i, "–"), color='w')
+            for i, txt in enumerate(self.text_items):
+                txt.setText(self._cell_text(i, "–"), color='w')
             self.img_item.setLookupTable(self.lut)
             self.img_item.setImage(self._data_2d.T, levels=(0, self.current_max_limit))
             if hasattr(self, "bar_item") and self.bar_item is not None:
@@ -1027,12 +1035,12 @@ class HpForceTorqueModuleCard(QGroupBox):
             )
             layout.addWidget(no_points_label)
 
-    def mark_missing(self):
+    def mark_missing(self, reason="No data"):
         """Remove stale readings when this frame omits the fingertip."""
+        self.status_lbl.setText(f"Status: {reason}")
         if self._missing:
             return
         self._missing = True
-        self.status_lbl.setText("Status: No data")
         self.status_lbl.setStyleSheet("color: #ff9800; font-weight: bold;")
         self.sensor_lbl.setText("Sensor: —")
         for label in (self.fx_lbl, self.fy_lbl, self.fz_lbl, self.torque_x_lbl, self.my_lbl, self.fn_lbl):
@@ -1147,6 +1155,9 @@ class HpForceTorqueModuleCard(QGroupBox):
             self.heatmap.update_heatmap(
                 list(points), value_unit="raw", max_limit=255.0
             )
+        elif self.heatmap is not None and self.heatmap.stats_label.text() != "No data":
+            self.heatmap.clear()
+            self.heatmap.stats_label.setText("No data")
 
     def clear_chart(self):
         """Clear 6D time-series chart history and reset compass dial."""

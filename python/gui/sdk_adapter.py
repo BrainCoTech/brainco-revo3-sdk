@@ -1,25 +1,99 @@
-"""GUI-only adapter from the existing panels to the public 2.x object API."""
+"""GUI-only adapter from the existing panels to the public object API."""
 
 import asyncio
+import math
 from dataclasses import dataclass
 from types import SimpleNamespace
 
 try:
     from common_imports import logger, sdk
+    from utils import enum_name
 except ImportError:
     from ..common_imports import logger, sdk
+    from ..utils import enum_name
 
 
 TOUCH_VALUE_MODE_ADC = 0
 TOUCH_VALUE_MODE_FORCE = 2
+INDEPENDENT_VISION_ONLY = ("UV5", "UV6")
 
 
-def touch_value_mode_options(has_pressure_array_touch: bool, has_high_density_matrix_touch: bool):
+def open_gui_servo(motion, source, **options):
+    acquire = getattr(motion, "acquire_control", None)
+    if callable(acquire):
+        return acquire(source, **options)
+    return motion.open_servo(**options)
+
+
+def group_joints(joint_count, finger):
+    starts = {13: (0, 2, 4, 6, 9), 16: (0, 3, 6, 9, 12), 21: (0, 4, 8, 12, 16)}
+    if joint_count not in starts:
+        raise ValueError("Unavailable or unsupported joint layout")
+    offsets = starts[joint_count]
+    if finger is None:
+        return range(offsets[-1], joint_count)
+    if not 1 <= int(finger) <= 4:
+        raise ValueError("Finger index must be in 1..4")
+    index = 4 - int(finger)
+    return range(offsets[index], offsets[index + 1])
+
+def device_has_touch_hardware(device, device_info):
+    """Check hardware identity independently of touch streaming support."""
+    if device is None:
+        return False
+    if getattr(device_info, "product_code", None) in ("UB1", "UD1", "PB1", "DB1"):
+        return False
+    model = getattr(device_info, "model", None)
+    model_name = str(getattr(model, "name", model) or "")
+    return model_name.endswith("Touch") or bool(getattr(device, "supports_touch", False))
+
+
+def teaching_mode_state(config):
+    available = getattr(config, "teaching_mode_available", None)
+    enabled = getattr(config, "teaching_mode_enabled", getattr(config, "teaching_mode", None))
+    # A legacy false value may be a placeholder for missing readback.
+    return enabled if available or (available is None and enabled) else None
+
+
+def teaching_mode_blocks_motion(config):
+    state = teaching_mode_state(config)
+    if state is None:
+        logger.warning("Teaching mode status unavailable. Confirm teaching mode is off before motion.")
+    return bool(state)
+
+
+async def require_ready_for_compact_control(hand, joint):
+    mode = enum_name(await hand.motion.get_control_mode())
+    if mode != "Mit":
+        raise RuntimeError("Joint drag requires MIT control mode")
+    config = await hand.config.snapshot()
+    if config.software_stop_enabled or teaching_mode_blocks_motion(config):
+        raise RuntimeError("Software stop or teaching mode is active")
+    health = await hand.health.snapshot()
+    safety = enum_name(health.safety_state)
+    if health.system_state or health.error_code or health.faulted_motor_count or safety in ("Faulted", "RecoveryRequired"):
+        raise RuntimeError("Device health reports an active fault")
+    positions = await hand.state.positions_deg()
+    count = hand.joint_layout.joint_count
+    low, high = config.joint_min_position_deg, config.joint_max_position_deg
+    if any(len(values) != count for values in (positions, low, high)):
+        raise RuntimeError("Position feedback and limits do not match the joint layout")
+    position = positions[joint]
+    if not math.isfinite(position) or not low[joint] <= position <= high[joint]:
+        raise RuntimeError(f"J{joint} feedback falls outside its configured limits")
+    return position
+
+
+def touch_value_mode_options(has_pressure_array_touch: bool, has_array_5000_touch: bool):
     """Return public TouchValueMode values supported by the active layout."""
     options = [("ADC", TOUCH_VALUE_MODE_ADC)]
-    if has_pressure_array_touch or has_high_density_matrix_touch:
+    if has_pressure_array_touch or has_array_5000_touch:
         options.append(("Force", TOUCH_VALUE_MODE_FORCE))
     return options
+
+
+# Public module order, including the five fingertip slots absent on UV hands.
+REGION_OFFSETS = (0, 1, 4, 10, 13, 18, 21, 26, 29, 34, 37, 42)
 
 
 def map_touch_metadata_by_public_module_id(
@@ -97,6 +171,7 @@ class GuiDeviceInfo:
     serial_number: str
     firmware_version: str
     hardware_revision: str
+    product_code: str | None = None
 
 class GuiHandAdapter:
     """Preserve panel behavior while keeping the SDK boundary on Manager/Hand."""
@@ -107,23 +182,37 @@ class GuiHandAdapter:
         self.detected = detected
         self.is_mock = False
         self._servo = None
-        self._positions = [0.0] * 21
-        self._velocities = [0.0] * 21
-        self._currents = [0.0] * 21
-        self._kp = [0.0] * 21
-        self._kd = [0.0] * 21
-        self._feedforward_currents = [0.0] * 21
+        self._control_epoch = 0
+        count = self.joint_count or 21
+        self._positions = [0.0] * count
+        self._velocities = [0.0] * count
+        self._currents = [0.0] * count
+        self._kp = [0.0] * count
+        self._kd = [0.0] * count
+        self._feedforward_currents = [0.0] * count
         self._servo_filter_mode = 0
         self._servo_damping_omega = 25.0
         self._servo_lpf_alpha = 1.0
         self._active_servo_drag_joints = set()
         self._starting_servo_drag_joints = set()
 
+    @property
+    def joint_layout(self):
+        return getattr(self.hand, "joint_layout", None)
+
+    @property
+    def joint_count(self):
+        layout = self.joint_layout
+        return None if layout is None else layout.joint_count
+
     @classmethod
-    async def connect(cls, sdk, detected):
+    async def connect(cls, sdk, detected, model=None):
         manager = sdk.Manager()
         try:
-            hand = await manager.connect(detected)
+            if model is None:
+                hand = await manager.connect(detected)
+            else:
+                hand = await manager.connect(detected, model=model)
         except (Exception, asyncio.CancelledError):
             try:
                 await asyncio.wait_for(manager.close(), timeout=0.5)
@@ -143,23 +232,27 @@ class GuiHandAdapter:
         return cls(manager, hand)
 
     async def close(self):
-        if self._servo is not None:
-            self._servo.close()
-            self._servo = None
-        for joint_index in list(self._active_servo_drag_joints):
-            try:
-                await self.hand.motion.cancel_servo_drag(joint_index)
-            finally:
-                self._active_servo_drag_joints.discard(joint_index)
-        await self.hand.close()
-        await self.manager.close()
+        self._control_epoch += 1
+        self._close_servo()
+        try:
+            for joint_index in list(self._active_servo_drag_joints):
+                try:
+                    await self.cancel_servo_drag(None, joint_index)
+                except Exception as error:
+                    logger.warning("Failed to cancel drag on J%s: %s", joint_index, error)
+            await self.hand.close()
+        finally:
+            await self.manager.close()
 
     @property
     def supports_touch(self):
+        """Whether the hand exposes touch data through the register API."""
+        info = getattr(self.hand, "device_info", None)
+        if getattr(info, "product_code", None) in INDEPENDENT_VISION_ONLY:
+            return False
         touch = getattr(self.hand, "touch", None)
         if getattr(touch, "layout", None) is not None:
             return True
-        info = getattr(self.hand, "device_info", None)
         model = getattr(info, "model", None)
         model_name = str(getattr(model, "name", model) or "")
         return "Touch" in model_name
@@ -190,10 +283,12 @@ class GuiHandAdapter:
     @property
     def supports_touch_layout_override(self):
         info = getattr(self.hand, "device_info", None)
+        if getattr(info, "product_code", None) in INDEPENDENT_VISION_ONLY:
+            return False
         model = getattr(info, "model", None)
         if sdk is not None and hasattr(sdk, "Revo3Model"):
-            return model == sdk.Revo3Model.UltraTouch
-        return "UltraTouch" in str(model) and "Vision" not in str(model)
+            return model in (sdk.Revo3Model.UltraTouch, sdk.Revo3Model.UltraVisionTouch)
+        return "UltraTouch" in str(model) or "UltraVisionTouch" in str(model)
 
     async def get_device_info(self, _slave_id=None):
         info = self.hand.device_info
@@ -206,15 +301,18 @@ class GuiHandAdapter:
             serial_number=info.serial_number,
             firmware_version=firmware.controller_firmware_version or "",
             hardware_revision=info.hardware_revision,
+            product_code=getattr(info, "product_code", None),
         )
 
     async def get_touch_layout(self, _slave_id=None):
         return await self.initialize_touch_metadata()
 
-    async def set_touch_layout(self, _slave_id, layout):
-        return await self.hand.touch.set_layout(layout)
+    async def set_touch_layout(self, _slave_id, product_code, modules):
+        return await self.hand.touch.set_layout(product_code, modules)
 
     def subscribe_touch(self, period=None):
+        if hasattr(self.hand.touch, "start_stream"):
+            return self.hand.touch.start_stream(period=period)
         return self.hand.touch.subscribe(period=period)
 
     @property
@@ -291,11 +389,11 @@ class GuiHandAdapter:
                 self._servo = None
         if self._servo is None:
             try:
-                self._servo = self.hand.motion.open_servo()
+                self._servo = open_gui_servo(self.hand.motion, "gui.manual")
             except Exception as e:
                 if "not ready" in str(e):
                     await asyncio.sleep(0.1)
-                    self._servo = self.hand.motion.open_servo()
+                    self._servo = open_gui_servo(self.hand.motion, "gui.manual")
                 else:
                     raise
         return self._servo
@@ -315,11 +413,12 @@ class GuiHandAdapter:
         self._currents = list(snapshot.currents_ma)
 
     async def _send_servo_action(self, action_fn):
+        epoch = self._control_epoch
         if self._servo_drag_controls_hand():
             return False
         try:
             session = await self._servo_session()
-            if self._servo_drag_controls_hand():
+            if epoch != self._control_epoch or self._servo_drag_controls_hand():
                 self._close_servo()
                 return False
             return await action_fn(session)
@@ -330,10 +429,10 @@ class GuiHandAdapter:
             if "closed" in err_msg or "expired" in err_msg or "not ready" in err_msg:
                 self._servo = None
                 await asyncio.sleep(0.1)
-                if self._servo_drag_controls_hand():
+                if epoch != self._control_epoch or self._servo_drag_controls_hand():
                     return False
                 session = await self._servo_session()
-                if self._servo_drag_controls_hand():
+                if epoch != self._control_epoch or self._servo_drag_controls_hand():
                     self._close_servo()
                     return False
                 return await action_fn(session)
@@ -348,15 +447,8 @@ class GuiHandAdapter:
     async def set_joint_position(self, _slave_id, motor_id, value):
         if self._servo_drag_controls_hand():
             return False
-        await self._refresh_control_state()
-        # A queued direct command can finish its snapshot after a slider drag
-        # has acquired whole-hand control on the dedicated control runner.
-        if self._servo_drag_controls_hand():
-            return False
-        self._positions[int(motor_id)] = float(value)
-        return await self._send_servo_action(
-            lambda s: s.send_position(self._positions)
-        )
+        self._close_servo()
+        return await self.hand.motion.set_joint_position(int(motor_id), float(value))
 
     async def set_all_motor_positions(self, _slave_id, values):
         self._positions = list(values)
@@ -371,8 +463,10 @@ class GuiHandAdapter:
         await self._send_servo_action(lambda s: s.send_velocity(self._velocities))
 
     async def set_joint_current(self, _slave_id, motor_id, value):
-        self._currents[int(motor_id)] = float(value)
-        await self._send_servo_action(lambda s: s.send_current(self._currents))
+        if self._servo_drag_controls_hand():
+            return False
+        self._close_servo()
+        return await self.hand.motion.set_joint_current(int(motor_id), float(value))
 
     async def set_all_motor_currents(self, _slave_id, values):
         self._currents = list(values)
@@ -381,20 +475,11 @@ class GuiHandAdapter:
     async def set_joint_mit(
         self, _slave_id, motor_id, position, velocity, feedforward_current, kp, kd
     ):
-        index = int(motor_id)
-        self._positions[index] = float(position)
-        self._velocities[index] = float(velocity)
-        self._feedforward_currents[index] = float(feedforward_current)
-        self._kp[index] = float(kp)
-        self._kd[index] = float(kd)
-        await self._send_servo_action(
-            lambda s: s.send_mit(
-                self._positions,
-                self._velocities,
-                self._kp,
-                self._kd,
-                self._feedforward_currents,
-            )
+        if self._servo_drag_controls_hand():
+            return False
+        self._close_servo()
+        return await self.hand.motion.set_joint_mit(
+            int(motor_id), position, velocity, kp, kd, feedforward_current
         )
 
     async def set_all_mit_params(
@@ -429,36 +514,22 @@ class GuiHandAdapter:
             slave_id, kp, kd, positions, velocities, feedforward_currents
         )
 
+    async def _group_mit_control(self, finger, params):
+        if len(params) != len(group_joints(self.joint_count, finger)) * 5:
+            raise ValueError("MIT parameters must match the selected joint group")
+        if self._servo_drag_controls_hand():
+            return False
+        self._close_servo()
+        kp, kd, positions, velocities, currents = (params[i::5] for i in range(5))
+        if finger is None:
+            return await self.hand.motion.set_thumb_mit(positions, velocities, kp, kd, currents)
+        return await self.hand.motion.set_finger_mit(int(finger), positions, velocities, kp, kd, currents)
+
     async def finger_mit_control(self, slave_id, finger, params):
-        start = (4 - int(finger)) * 4
-        for offset in range(4):
-            kp, kd, position, velocity, feedforward_current = params[
-                offset * 5 : offset * 5 + 5
-            ]
-            await self.set_joint_mit(
-                slave_id,
-                start + offset,
-                position,
-                velocity,
-                feedforward_current,
-                kp,
-                kd,
-            )
+        return await self._group_mit_control(finger, params)
 
     async def thumb_mit_control(self, slave_id, params):
-        for offset in range(5):
-            kp, kd, position, velocity, feedforward_current = params[
-                offset * 5 : offset * 5 + 5
-            ]
-            await self.set_joint_mit(
-                slave_id,
-                16 + offset,
-                position,
-                velocity,
-                feedforward_current,
-                kp,
-                kd,
-            )
+        return await self._group_mit_control(None, params)
 
     async def set_joint_mit_params(
         self, slave_id, joint, kp, kd, position, velocity, feedforward_current
@@ -543,36 +614,65 @@ class GuiHandAdapter:
         return await self.cancel_servo_drag(slave_id, motor_id)
 
     async def single_joint_control(self, slave_id, motor_id, mode, value):
-        if int(mode) in (4, 5):
-            await self.set_joint_mit(slave_id, motor_id, 0.0, 0.0, 0.0, value / 100.0, 0.0)
-        else:
-            await self.set_joint_position(slave_id, motor_id, value)
+        if int(mode) not in (4, 5):
+            return await self.set_joint_position(slave_id, motor_id, value)
+        gain = value / 100.0
+        kp, kd = (gain, 0.0) if int(mode) == 4 else (0.0, gain)
+        position = 0.0
+        if kp or self.joint_count in (13, 16):
+            positions = await self._gain_positions()
+            if positions is None:
+                return False
+            position = positions[int(motor_id)]
+        return await self.set_joint_mit(slave_id, motor_id, position, 0.0, 0.0, kp, kd)
+
+    async def _gain_positions(self):
+        epoch = self._control_epoch
+        positions = await self.hand.state.positions_deg()
+        if epoch != self._control_epoch or self._servo_drag_controls_hand():
+            return None
+        if len(positions) != self.joint_count or not all(math.isfinite(value) for value in positions):
+            raise RuntimeError("Position feedback does not match the joint layout")
+        return positions
 
     async def multi_joint_control(self, slave_id, mode, values):
-        if int(mode) in (4, 5):
-            gains = [float(value) / 100.0 for value in values]
-            await self.set_all_mit_params(slave_id, gains, [0.0] * 21, self._positions, [0.0] * 21, [0.0] * 21)
-        else:
-            await self.set_all_motor_positions(slave_id, values)
+        if int(mode) not in (4, 5):
+            return await self.set_all_motor_positions(slave_id, values)
+        gains = [float(value) / 100.0 for value in values]
+        zeros = [0.0] * (self.joint_count or 21)
+        kp, kd = (gains, zeros) if int(mode) == 4 else (zeros, gains)
+        positions = zeros
+        if any(kp) or self.joint_count in (13, 16):
+            positions = await self._gain_positions()
+            if positions is None:
+                return False
+        return await self.set_all_mit_params(slave_id, kp, kd, positions, zeros, zeros)
+
+    async def _group_control(self, slave_id, finger, mode, values):
+        joints = group_joints(self.joint_count, finger)
+        if len(values) != len(joints):
+            raise ValueError("Values must match the selected joint group")
+        if self._servo_drag_controls_hand():
+            return False
+        if int(mode) in (0, 2):
+            self._close_servo()
+            motion = self.hand.motion
+            if finger is None:
+                send = motion.set_thumb_position if int(mode) == 0 else motion.set_thumb_current
+                return await send(values)
+            send = motion.set_finger_position if int(mode) == 0 else motion.set_finger_current
+            return await send(int(finger), values)
+        for joint, value in zip(joints, values):
+            if int(mode) == 1:
+                await self.set_joint_velocity(slave_id, joint, value)
+            else:
+                await self.single_joint_control(slave_id, joint, mode, value)
 
     async def finger_control(self, slave_id, finger, mode, values):
-        start = (4 - int(finger)) * 4
-        if int(mode) == 0:
-            await self._refresh_control_state()
-            self._positions[start : start + 4] = list(values)
-            await self.set_all_motor_positions(slave_id, self._positions)
-        else:
-            for offset, value in enumerate(values):
-                await self.single_joint_control(slave_id, start + offset, mode, value)
+        return await self._group_control(slave_id, finger, mode, values)
 
     async def thumb_control(self, slave_id, mode, values):
-        if int(mode) == 0:
-            await self._refresh_control_state()
-            self._positions[16:21] = list(values)
-            await self.set_all_motor_positions(slave_id, self._positions)
-        else:
-            for offset, value in enumerate(values):
-                await self.single_joint_control(slave_id, 16 + offset, mode, value)
+        return await self._group_control(slave_id, None, mode, values)
 
     async def servo_joint_with_gains(self, slave_id, joint, position, velocity, kp, kd):
         await self._refresh_control_state()
@@ -643,13 +743,39 @@ class GuiHandAdapter:
         handle = await self.hand.motion.move_finger(int(finger), targets, duration, dt=dt)
         return await self._wait_motion(handle, duration)
 
-    async def move_finger_with_joint_gains_wait(
+    async def move_finger_with_gains(
         self, _slave_id, finger, targets, duration, dt, kp, kd
     ):
         self._close_servo()
-        handle = await self.hand.motion.move_finger(
+        if finger is None:
+            return await self.hand.motion.move_thumb(targets, duration, kp=kp, kd=kd, dt=dt)
+        return await self.hand.motion.move_finger(
             int(finger), targets, duration, kp=kp, kd=kd, dt=dt
         )
+
+    async def move_finger_with_speed_and_gains(self, slave_id, finger, targets, speed, dt, kp, kd):
+        joints = group_joints(self.joint_count, finger)
+        if len(targets) != len(joints):
+            raise ValueError("Targets must match the selected joint group")
+        if not all(math.isfinite(target) for target in targets):
+            raise ValueError("Finger targets must be finite")
+        if not all(math.isfinite(value) and value > 0 for value in (speed, dt)):
+            raise ValueError("Speed and period must be finite and positive")
+        self._close_servo()
+        epoch = self._control_epoch
+        positions = await self.hand.state.positions_deg()
+        if epoch != self._control_epoch or self._servo_drag_controls_hand():
+            return False
+        if len(positions) != self.joint_count or not all(math.isfinite(positions[j]) for j in joints):
+            raise RuntimeError("Finger position feedback does not match the joint layout")
+        travel = max(abs(target - positions[j]) for target, j in zip(targets, joints))
+        duration = max(0.05, dt, travel / (speed * 6.0))
+        return await self.move_finger_with_gains(slave_id, finger, targets, duration, dt, kp, kd)
+
+    async def move_finger_with_joint_gains_wait(
+        self, _slave_id, finger, targets, duration, dt, kp, kd
+    ):
+        handle = await self.move_finger_with_gains(_slave_id, finger, targets, duration, dt, kp, kd)
         return await self._wait_motion(handle, duration)
 
     async def move_thumb_wait(self, _slave_id, targets, duration, dt):
@@ -730,13 +856,25 @@ class GuiHandAdapter:
         self._close_servo()
         return await self.hand.motion.set_zero_force_enabled(bool(enabled))
 
-    async def set_software_e_stop(self, _slave_id, enabled):
+    def reset_control_inputs(self):
+        self._control_epoch += 1
         self._close_servo()
-        operation = (
-            self.hand.motion.software_stop()
-            if enabled
-            else self.hand.motion.recover_software_stop()
-        )
+        count = self.joint_count or 21
+        self._positions = [0.0] * count
+        self._velocities = [0.0] * count
+        self._currents = [0.0] * count
+        self._kp = [0.0] * count
+        self._kd = [0.0] * count
+        self._feedforward_currents = [0.0] * count
+
+    async def set_software_e_stop(self, _slave_id, enabled):
+        self.reset_control_inputs()
+        if enabled:
+            operation = self.hand.motion.software_stop()
+        elif hasattr(self.hand.motion, "clear_software_stop"):
+            operation = self.hand.motion.clear_software_stop()
+        else:
+            operation = self.hand.motion.recover_software_stop()
         return await operation
 
     async def manual_calibration(self, _slave_id=None):
@@ -775,13 +913,6 @@ class GuiHandAdapter:
         cfg = await self._config()
         return list(zip(cfg.joint_min_position_deg, cfg.joint_max_position_deg))
 
-    async def get_all_joint_speed_limits(self, _slave_id=None):
-        cfg = await self._config()
-        return list(zip(cfg.joint_min_speed_rpm, cfg.joint_max_speed_rpm))
-
-    async def set_joint_speed_limits(self, _slave_id, joint, minimum, maximum):
-        return await self.hand.config.set_joint_speed_limits(joint, minimum, maximum)
-
     async def set_power_on_auto_calibration(self, _slave_id, enabled):
         return await self.hand.config.set_power_on_auto_calibration(enabled)
 
@@ -794,8 +925,8 @@ class GuiHandAdapter:
     async def set_auto_clear_motor_faults(self, _slave_id, enabled):
         return await self.hand.config.set_auto_clear_motor_faults(bool(enabled))
 
-    async def set_max_continuous_current(self, _slave_id, value):
-        return await self.hand.config.set_max_continuous_current(value)
+    async def set_all_joint_protect_current(self, _slave_id, value):
+        return await self.hand.config.set_all_joint_protect_current(value)
 
     async def get_touch_screen(self, _slave_id=None):
         return (await self._config()).touch_screen_enabled
@@ -830,12 +961,12 @@ class GuiHandAdapter:
         return await self.hand.config.set_canfd_baudrate(baudrate)
 
     async def get_touch_read_mode(self, _slave_id=None):
-        if not _has_touch_layout_prefix(self.touch_layout, "pressure_array_"):
+        if not _has_touch_layout_prefix(self.touch_layout, "array_4000_"):
             return None
         return await self.hand.touch.read_mode()
 
     async def set_touch_read_mode(self, _slave_id, mode):
-        if not _has_touch_layout_prefix(self.touch_layout, "pressure_array_"):
+        if not _has_touch_layout_prefix(self.touch_layout, "array_4000_"):
             return None
         mode = _to_sdk_enum(
             "TouchReadMode",
@@ -862,9 +993,9 @@ class GuiHandAdapter:
     @staticmethod
     def touch_frame_payload(frame):
         modules = getattr(frame, "modules", None)
-        if modules is not None:
-            return GuiHandAdapter._touch_frame_payload_from_modules(modules)
-        return SimpleNamespace(summary_values=[], modules=[], force_torque_modules=[])
+        payload = GuiHandAdapter._touch_frame_payload_from_modules(modules)
+        payload.timestamp = getattr(frame, "timestamp", None)
+        return payload
 
     @staticmethod
     def _touch_frame_payload_from_modules(frame_modules):
@@ -876,10 +1007,18 @@ class GuiHandAdapter:
         for module in sorted(frame_modules, key=lambda item: int(getattr(item, "module_id", 0))):
             module_id = int(getattr(module, "module_id", 0) or 0)
             layout_id = str(getattr(module, "layout_id", "") or "")
-            points = list(getattr(module, "points", []) or [])
+            sample_state = getattr(module, "sample_state", None)
+            valid = sample_state is None or enum_name(sample_state) == "Valid"
+            points = list(getattr(module, "points", []) or []) if valid else []
             regional_forces = list(getattr(module, "regional_forces_mn", []) or [])
-            if not points and regional_forces:
-                points = regional_forces
+            if valid and regional_forces and 0 <= module_id < 11:
+                start, end = REGION_OFFSETS[module_id:module_id + 2]
+                if len(regional_forces) == 42:
+                    summary_values = regional_forces
+                elif len(regional_forces) == end - start:
+                    if not summary_values:
+                        summary_values = [None] * 42
+                    summary_values[start:end] = regional_forces
             if module_id >= len(dense_modules):
                 dense_modules.extend([[] for _ in range(module_id + 1 - len(dense_modules))])
             dense_modules[module_id] = points
@@ -887,7 +1026,7 @@ class GuiHandAdapter:
             force3d = getattr(module, "force3d", None)
             torque2d = getattr(module, "torque2d", None)
             resultant_force = getattr(module, "resultant_force_mn", None)
-            is_fingertip_force_torque_module = layout_id.startswith("fingertip_force_torque_")
+            is_fingertip_force_torque_module = layout_id.startswith("fingertip_force_torque")
             if (
                 is_fingertip_force_torque_module
                 or force3d is not None
@@ -896,12 +1035,12 @@ class GuiHandAdapter:
             ):
                 resultant_force_mn = float(resultant_force or 0.0)
                 region_index = int(getattr(module, "region_index", module_id) or 0)
-                sample_state = getattr(module, "sample_state", None)
                 diagnostics = getattr(module, "diagnostics", None)
                 ft_modules_by_index[module_id] = SimpleNamespace(
                     module_id=module_id,
                     region_index=region_index,
                     sample_state=sample_state,
+                    valid=valid,
                     status=int(getattr(diagnostics, "module_status_raw", 0) or 0),
                     sensor_status=int(getattr(diagnostics, "sensor_fault_code_raw", 0) or 0),
                     fx=float(getattr(force3d, "x", 0.0) if force3d is not None else 0.0),
@@ -914,13 +1053,11 @@ class GuiHandAdapter:
                 )
 
         ft_modules = [ft_modules_by_index[index] for index in sorted(ft_modules_by_index)]
-        if any(getattr(m, "regional_forces_mn", None) for m in frame_modules):
-            for module in sorted(frame_modules, key=lambda item: int(getattr(item, "module_id", 0))):
-                regional_forces = getattr(module, "regional_forces_mn", None)
-                if regional_forces:
-                    summary_values.extend(regional_forces)
-        elif ft_modules:
-            summary_values = [module.resultant_force_mn for module in ft_modules]
+        if not summary_values and ft_modules:
+            summary_values = [None] * (ft_modules[-1].module_id + 1)
+            for module in ft_modules:
+                if module.valid:
+                    summary_values[module.module_id] = module.resultant_force_mn
 
         return SimpleNamespace(
             summary_values=summary_values,
@@ -936,20 +1073,13 @@ class GuiHandAdapter:
         return await self.hand.touch.tare(module)
 
     async def get_touch_module_serial_numbers(self, _slave_id=None):
-        info = await self.hand.refresh_device_info()
-        return list(info.touch_serial_numbers) if info is not None else []
+        return await self.hand.read_touch_module_serial_numbers()
 
     async def get_touch_module_serial_number(self, slave_id, module):
-        serial_numbers = await self.get_touch_module_serial_numbers(slave_id)
-        if _has_touch_layout_prefix(self.touch_layout, "high_density_matrix_"):
-            mapped = map_touch_metadata_by_public_module_id(
-                self.touch_layout, "high_density_matrix_", serial_numbers, None
-            )
-            serial_number = mapped[int(module)]
-            if serial_number is None:
-                raise ValueError(f"module {module} is not a 5000 series touch module")
-            return serial_number
-        return serial_numbers[int(module)]
+        if isinstance(module, bool) or not isinstance(module, int) or not 0 <= module < 11:
+            raise ValueError("Touch module ID must be an integer in 0..10")
+        serials = await self.get_touch_module_serial_numbers(slave_id)
+        return serials[module]
 
     async def restart_touch_modules(self, _slave_id=None):
         return await self.hand.touch.restart()
@@ -993,7 +1123,7 @@ class GuiHandAdapter:
         module_ids = [
             int(getattr(module, "module_id", 0) or 0)
             for module in modules
-            if str(getattr(module, "layout_id", "")).startswith("high_density_matrix_")
+            if str(getattr(module, "layout_id", "")).startswith("array_5000_")
         ]
         if not modules:
             module_ids = list(range(11))
