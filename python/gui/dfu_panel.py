@@ -103,6 +103,7 @@ class DfuPanel(QWidget):
     def __init__(self):
         super().__init__()
         self.shared_data: Optional["SharedDataManager"] = None
+        self.can_start = None
         self._dfu_thread = None
         self._dfu_worker = None
         self._setup_ui()
@@ -215,6 +216,9 @@ class DfuPanel(QWidget):
         firmware_path = self.file_path_edit.text().strip()
         if not firmware_path or not os.path.exists(firmware_path):
             QMessageBox.warning(self, tr("warning"), tr("dfu_select_file"))
+            return
+        # Starting DFU clears the motor panel, including any pending stop.
+        if self.can_start is not None and not self.can_start():
             return
             
         self.settings.setValue("dfu_last_path", firmware_path)

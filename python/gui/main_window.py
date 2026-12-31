@@ -385,6 +385,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.teaching_panel, "🎓 " + tr("teaching_mode"))
 
         self.dfu_panel = DfuPanel()
+        self.dfu_panel.can_start = self._software_stop_settled
         self.dfu_panel.dfu_started.connect(self._on_dfu_started)
         self.dfu_panel.dfu_finished.connect(self._on_dfu_finished)
         dfu_index = self.tabs.addTab(self.dfu_panel, "🔄 " + tr("dfu_upgrade"))
@@ -393,6 +394,7 @@ class MainWindow(QMainWindow):
         self.config_panel = SystemConfigPanel()
         self.config_panel.software_stop_requested.connect(self.motor_panel_revo3.request_software_stop)
         self.motor_panel_revo3.stop_state_changed.connect(self.config_panel.show_software_stop)
+        self.config_panel.can_interrupt_connection = self._software_stop_settled
         self.config_panel.can_change_canfd_baudrate = getattr(
             self.connection_panel, "can_disconnect", None
         )
@@ -533,13 +535,18 @@ class MainWindow(QMainWindow):
         if self.motor_panel_revo3.device:
             self.motor_panel_revo3.set_teaching_active(active)
 
+    def _software_stop_settled(self):
+        if self.motor_panel_revo3._stop_pending:
+            self.statusbar.showMessage(tr("software_stop_pending"), 5000)
+            return False
+        return True
+
     def _allow_disconnect(self):
         dfu_thread = getattr(self.dfu_panel, "_dfu_thread", None)
         if dfu_thread and dfu_thread.isRunning():
             self.statusbar.showMessage(tr("dfu_status_warning"), 5000)
             return False
-        if self.motor_panel_revo3._stop_pending:
-            self.statusbar.showMessage(tr("compact_stopping"), 5000)
+        if not self._software_stop_settled():
             return False
         if self.motor_panel_revo3.stop_gesture_dance():
             self.statusbar.showMessage(tr("gesture_dance_stopping"), 5000)

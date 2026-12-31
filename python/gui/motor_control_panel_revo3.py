@@ -1199,7 +1199,7 @@ class Revo3MotorControlPanel(QWidget):
     """
 
     sig_diag_fetched = Signal(object, object)
-    sig_stop_result = Signal(object, object, str)
+    sig_stop_result = Signal(object, bool, object, str)
     stop_state_changed = Signal(object, bool)
     sig_drag_failure = Signal(object, str)
     sig_motion_error = Signal(str)
@@ -1227,7 +1227,7 @@ class Revo3MotorControlPanel(QWidget):
         self.manual_commands = FpsCounter()
         self.drag_updates = FpsCounter()
         self._limits_epoch = 0
-        self._stop_pending = False
+        self._stop_request = None
         self._stop_state = None
         self._slave_id = 1
         self.current_mode = MODE_POSITION
@@ -1963,20 +1963,35 @@ class Revo3MotorControlPanel(QWidget):
         self.software_e_stop_cb.setText(tr("software_e_stop") + suffix)
         self.stop_state_changed.emit(state, self._stop_pending)
 
+    @property
+    def _stop_pending(self):
+        return self._stop_request is not None
+
     def request_software_stop(self, enabled):
         device, slave_id = self.device, self.slave_id
-        if not device or self._stop_pending:
+        if not device:
+            return
+        if self._stop_pending:
+            # A stop supersedes a pending clear, never the reverse.
+            if enabled:
+                self._stop_request.set()
             return
         self._motion_epoch += 1
-        self._stop_pending = True
+        request = threading.Event()
+        if enabled:
+            request.set()
+        self._stop_request = request
         self._show_stop_state(None)
         for joint in list(self._active_servo_drags):
             self._cancel_servo_drag_locally(joint)
         self._reset_mit_inputs()
 
         async def write_and_confirm():
+            if self._stop_request is not request:
+                return
+            enabled = request.is_set()
             if self.device is not device or self.slave_id != slave_id:
-                self.sig_stop_result.emit(device, None, tr("stop_unknown"))
+                self.sig_stop_result.emit(request, enabled, None, tr("stop_unknown"))
                 return
             state = None
             error_text = ""
@@ -1984,21 +1999,28 @@ class Revo3MotorControlPanel(QWidget):
                 await asyncio.wait_for(device.set_software_e_stop(slave_id, enabled), timeout=3.0)
             except Exception as error:
                 error_text = str(error) or type(error).__name__
+            if not enabled and request.is_set():
+                # Skip the obsolete clear readback and schedule the stop immediately.
+                self.sig_stop_result.emit(request, enabled, None, error_text)
+                return
             try:
                 state = await asyncio.wait_for(device.get_software_e_stop(slave_id), timeout=3.0)
                 if state != enabled and not error_text:
                     error_text = tr("stop_mismatch")
             except Exception as error:
                 error_text = str(error) or type(error).__name__
-            self.sig_stop_result.emit(device, state, error_text)
+            self.sig_stop_result.emit(request, enabled, state, error_text)
 
         run_async(write_and_confirm)
 
-    def _finish_stop(self, device, state, error):
-        if self.device is not device:
+    def _finish_stop(self, request, enabled, state, error):
+        if self._stop_request is not request:
             return
         self._motion_epoch += 1
-        self._stop_pending = False
+        self._stop_request = None
+        if not enabled and request.is_set():
+            self.request_software_stop(True)
+            return
         self._show_stop_state(state)
         if error:
             self.sig_motion_error.emit(f"{tr('software_e_stop')}: {error}")
@@ -3471,7 +3493,7 @@ class Revo3MotorControlPanel(QWidget):
         self.dance_btn.setEnabled(self._supports_gesture_dance())
         compact = self.joint_count != REVO3_ULTRA_JOINT_COUNT
         self._motion_epoch += 1
-        self._stop_pending = False
+        self._stop_request = None
         self._show_stop_state(None)
         self._motion_ready = False
         for group in (*self.finger_groups.values(), *self.mit_groups.values()):
@@ -3554,7 +3576,7 @@ class Revo3MotorControlPanel(QWidget):
         self._trajectories.clear()
         self.teaching_mode_button.show_state(None)
         self._motion_epoch += 1
-        self._stop_pending = False
+        self._stop_request = None
         self._show_stop_state(None)
         self._targets_pending = False
         self._reset_mit_inputs()

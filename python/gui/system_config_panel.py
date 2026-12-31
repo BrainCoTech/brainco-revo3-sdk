@@ -82,6 +82,7 @@ class SystemConfigPanel(QWidget):
     def __init__(self):
         super().__init__()
         self.shared_data: Optional["SharedDataManager"] = None
+        self.can_interrupt_connection = None
         self.can_change_canfd_baudrate = None
         self.protocol = None
         self._compact_layout = False
@@ -789,6 +790,8 @@ class SystemConfigPanel(QWidget):
         )
         if reply == QMessageBox.No:
             return
+        if self.can_interrupt_connection and not self.can_interrupt_connection():
+            return
 
         if self.shared_data:
             self.shared_data.stop()
@@ -831,6 +834,8 @@ class SystemConfigPanel(QWidget):
             QMessageBox.No,
         )
         if reply == QMessageBox.Yes:
+            if self.can_interrupt_connection and not self.can_interrupt_connection():
+                return
             try:
                 run_async(lambda: self.device.factory_reset(), raise_exception=True)
                 self._log(tr("log_factory_reset_done"))
@@ -934,6 +939,8 @@ class SystemConfigPanel(QWidget):
             QMessageBox.No
         )
         if reply == QMessageBox.No:
+            return
+        if self.can_interrupt_connection and not self.can_interrupt_connection():
             return
 
         current_baud_str = enum_name(current_baud) if current_baud is not None else "unknown"
